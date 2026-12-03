@@ -5,6 +5,41 @@
 #include <QFileInfo>
 
 namespace {
+const QColor WetSoilTint(47, 32, 39, 112);
+
+// Low brick edging marks the designated beds before the first tile is tilled.
+// Everything inside the boundary keeps the underlying seasonal grass intact.
+void drawFieldBoundaries(QPainter &painter, const QRect &visible, const QPoint &offset,
+                         int tileWidth, int tileHeight, const WorldState &world) {
+    painter.save();
+    painter.translate(-offset);
+    painter.scale(tileWidth / 16.0, tileHeight / 16.0);
+    const QColor shade("#916847"), light("#d7ab72");
+    for (int y = visible.top(); y <= visible.bottom(); ++y) {
+        for (int x = visible.left(); x <= visible.right(); ++x) {
+            if (!world.isDesignatedField({x, y})) continue;
+            const int left = x * 16, top = y * 16;
+            // The blocks register the size of each plot along its outer perimeter.
+            if (!world.isDesignatedField({x, y-1})) {
+                painter.fillRect(left, top, 16, 2, shade);
+                painter.fillRect(left+1, top, 14, 1, light);
+            }
+            if (!world.isDesignatedField({x, y+1})) {
+                painter.fillRect(left, top+14, 16, 2, shade);
+                painter.fillRect(left+1, top+14, 14, 1, light);
+            }
+            if (!world.isDesignatedField({x-1, y})) {
+                painter.fillRect(left, top, 2, 16, shade);
+                painter.fillRect(left, top+1, 1, 14, light);
+            }
+            if (!world.isDesignatedField({x+1, y})) {
+                painter.fillRect(left+14, top, 2, 16, shade);
+                painter.fillRect(left+14, top+1, 1, 14, light);
+            }
+        }
+    }
+    painter.restore();
+}
 bool isGroundFoliage(int gid, const QVector<Tileset> &tilesets) {
     for (const auto &tileset : tilesets) {
         const int local = gid - tileset.firstGid;
@@ -47,6 +82,8 @@ void MapRenderer::paint(QPainter &painter, const QRect &viewport,
             drawLayer(painter, resolveLayer(renderLayer, worldState), visibleTiles,
                       offset, tileWidth, tileHeight, tilesets, storageChestTile, storageChestFrame,
                       renderLayer.role == MapLayerRole::Static ? &worldState : nullptr);
+            if (renderLayer.role == MapLayerRole::Cultivatable)
+                drawFieldBoundaries(painter, visibleTiles, offset, tileWidth, tileHeight, worldState);
         }
     }
 
@@ -83,7 +120,7 @@ void MapRenderer::drawCultivatedLayer(QPainter &painter, const QRect &visible,
         m_wetSoilTexture = soil->texture;
         QPainter wet(&m_wetSoilTexture);
         wet.setCompositionMode(QPainter::CompositionMode_SourceAtop);
-        wet.fillRect(m_wetSoilTexture.rect(), QColor(64, 92, 112, 105));
+        wet.fillRect(m_wetSoilTexture.rect(), WetSoilTint);
         wet.end();
         m_soilTextureKey = soil->texture.cacheKey();
     }
@@ -120,7 +157,6 @@ void MapRenderer::drawCultivatedLayer(QPainter &painter, const QRect &visible,
 void MapRenderer::drawWateredSoil(QPainter &painter, const QRect &visibleTiles,
                                   const QPoint &offset, int tileWidth,
                                   int tileHeight, const WorldState &worldState) {
-    const QColor wetTint(64, 92, 112, 105);
     for (int y = visibleTiles.top(); y <= visibleTiles.bottom(); ++y) {
         for (int x = visibleTiles.left(); x <= visibleTiles.right(); ++x) {
             const QPoint tilePos(x, y);
@@ -129,7 +165,7 @@ void MapRenderer::drawWateredSoil(QPainter &painter, const QRect &visibleTiles,
             }
             painter.fillRect(x * tileWidth - offset.x(),
                              y * tileHeight - offset.y(),
-                             tileWidth, tileHeight, wetTint);
+                             tileWidth, tileHeight, WetSoilTint);
         }
     }
 }

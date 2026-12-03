@@ -17,6 +17,7 @@
 #include <utility>
 
 class PlayerController;
+class QLabel;
 
 class MapWidget : public QWidget {
     Q_OBJECT
@@ -36,7 +37,8 @@ public:
     int viewportHeight() const { return height(); }
     const QVector<QVector<int>> &collisionLayer() const { return m_worldState.collisionLayer(); }
 
-    void setInputBlocked(bool blocked) { m_inputBlocked = blocked; }
+    void setInputBlocked(bool blocked);
+    void clearCropHint();
     bool isInputBlocked() const { return m_inputBlocked; }
     // Presentation only: opening completion lets the window show the inventory.
     void setStorageChestOpen(bool open);
@@ -85,7 +87,7 @@ public:
     }
     bool restoreWorld(const WorldStateSnapshot &snapshot) {
         const bool restored = m_worldState.restore(snapshot);
-        if (restored) {m_treeVisuals.clear(); update();}
+        if (restored) {m_treeVisuals.clear(); refreshCropHint(); update();}
         return restored;
     }
 
@@ -104,6 +106,9 @@ public:
     DayAdvanceResult advanceDay(int completedDay,
                                 std::function<int()> randomPercent = {});
     DayAdvanceResult advanceThroughDay(int completedDay);
+    QPoint prepareDemoCrops();
+    int setDemoCropStage(int stage);
+    void shiftDemoCropDates(int days);
     QPoint mapPointToTile(const QPoint &mapPoint) const;
     bool isValidTile(const QPoint &tilePos) const;
 
@@ -124,8 +129,13 @@ signals:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
 private:
+    void refreshCropHint();
+    QPoint m_hoverPosition{-1, -1};
+    QLabel *m_cropHint;
     void advanceStorageChest();
     QTimer m_chestTimer;
     QElapsedTimer m_chestElapsed;

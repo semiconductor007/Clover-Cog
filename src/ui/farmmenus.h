@@ -5,19 +5,23 @@
 
 class QLabel;
 class QPushButton;
+class TitlePage;
 
 class FarmMenus : public QStackedWidget {
     Q_OBJECT
 public:
-    explicit FarmMenus(const QPixmap &farmPicture, QWidget *parent = nullptr);
-    void showHome(bool canContinue, const QString &notice);
+    explicit FarmMenus(QWidget *parent = nullptr, bool demo = false);
+    void setSaveInfo(const QString &summary, const QString &notice);
+    void showHome();
     void showPause(const QString &notice = {});
 
 signals:
-    void enterRequested();
+    void enterRequested(bool requireExistingSave);
+    void inspectSaveRequested();
     void resumeRequested();
     void saveAndLeaveRequested();
     void exitRequested();
+    void demoRequested();
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -25,16 +29,19 @@ protected:
 private:
     void showGuide();
     void leaveGuide();
+    void leaveLoad();
 
-    QWidget *m_home;
+    TitlePage *m_home;
+    QWidget *m_load;
     QWidget *m_pause;
     QWidget *m_guide;
     QWidget *m_guideOrigin = nullptr;
-    QLabel *m_homeNotice;
+    QLabel *m_homeSaveSummary;
+    QLabel *m_loadNotice;
     QLabel *m_pauseNotice;
-    QPushButton *m_enter;
+    QPushButton *m_confirmLoad;
+    QPushButton *m_loadBack;
     QPushButton *m_resume;
-    QPushButton *m_homeGuide;
     QPushButton *m_pauseGuide;
     QPushButton *m_back;
 };

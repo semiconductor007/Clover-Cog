@@ -114,6 +114,7 @@ public:
     void setEquippedSlot(int slot) { m_equippedSlot = slot >= 0 && slot < 7 ? slot : -1; }
     static bool layoutMatches(const EconomyState &state);
     static constexpr int FertilizerPrice = 1;
+    static constexpr int WoodSellPrice = 1;
 
     static constexpr int AxeUpgradePrice = 18;
     static constexpr int CanUpgradePrice = 12;
@@ -131,6 +132,7 @@ public:
 
     const Inventory &inventory() const { return m_inventory; }
     int coins() const { return m_coins; }
+    int woodCount() const { return m_woodCount; }
     int seedCount(CropType type) const;
     int fertilizerCount() const { return m_fertilizerCount; }
     const StorageStock &storage() const { return m_storage; }
@@ -143,6 +145,7 @@ public:
     SeedPurchaseResult buyFertilizer(int quantity);
     SeedPurchaseResult buySeeds(CropType type, int quantity);
     SaleResult sellCrop(CropType crop, int quantity, const QPoint &playerTile, const QRect &marketArea);
+    SaleResult sellWood(int quantity, const QPoint &playerTile, const QRect &marketArea);
     SaleResult sellAll(const QPoint &playerTile, const QRect &marketArea);
     EconomyState state() const;
     bool restore(const EconomyState &state);

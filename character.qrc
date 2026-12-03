@@ -106,4 +106,10 @@
         <file alias="coins.png">resources/ui/hud-coins.png</file>
         <file alias="soil-items.png">sprout/Sprout Lands - Sprites - premium pack/Objects/Items/grass-n-ground-tile-items.png</file>
     </qresource>
+    <qresource prefix="/home">
+        <file alias="scene.png">resources/ui/home/scene.png</file>
+        <file alias="title.png">resources/ui/home/title.png</file>
+        <file alias="buttons.png">resources/ui/home/buttons.png</file>
+        <file alias="focus.png">resources/ui/home/focus.png</file>
+    </qresource>
 </RCC>

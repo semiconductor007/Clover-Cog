@@ -34,7 +34,7 @@
 namespace {
 
 constexpr int MinutesPerDay = 24 * 60;
-const QPoint FarmTile(21, 9);
+const QPoint FarmTile(13, 9);
 // Character geometry is 48 x 48. Place its centre on the walkable bed marker.
 const QPoint BesideBed(25 * 16 + 8 - 24, 9 * 16 + 8 - 24);
 const QPoint OutsideHouse(400, 192);
@@ -387,7 +387,7 @@ void ClockUiTests::winterPauseGuideAndResume() {
     QTest::mouseClick(leave, Qt::LeftButton);
     auto *enter = m_window->findChild<QPushButton *>("enterFarm");
     QVERIFY(enter && enter->isVisible());
-    QCOMPARE(enter->text(), QStringLiteral("继续农场"));
+    QCOMPARE(enter->text(), QStringLiteral("继续游戏"));
     QTest::mouseClick(enter, Qt::LeftButton);
     QVERIFY(!m_map->isInputBlocked());
     QCOMPARE(m_window->currentGameDay(), 28);

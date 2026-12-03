@@ -2,13 +2,22 @@
 #include "player/playercontroller.h"
 
 #include <QDebug>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QtMath>
 
 MapWidget::MapWidget(QWidget *parent)
-    : QWidget(parent) {
+    : QWidget(parent), m_cropHint(new QLabel(this)) {
     setAttribute(Qt::WA_InputMethodEnabled, false);
+    setMouseTracking(true);
+    m_cropHint->setObjectName(QStringLiteral("fieldCropHint"));
+    m_cropHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_cropHint->setStyleSheet(QStringLiteral(
+        "background-color: #f3dfb8; color: #563b2b; border: 1px solid #a37754;"
+        "padding: 3px 5px; font-size: 11px;"));
+    m_cropHint->hide();
+    connect(this, &MapWidget::worldChanged, this, &MapWidget::refreshCropHint);
     m_treeVisualTimer.setInterval(16);
     connect(&m_treeVisualTimer,&QTimer::timeout,this,[this]{
         for(int i=m_treeVisuals.size()-1;i>=0;--i)
@@ -81,6 +90,7 @@ bool MapWidget::loadMap(const QString &tmjPath) {
     m_waterWells = std::move(data.waterWells);
     m_offsetX = 0;
     m_offsetY = 0;
+    clearCropHint();
 
     updateGeometry();
     update();
@@ -154,9 +164,71 @@ void MapWidget::setViewportCenter(int x, int y) {
     const int maxOffsetX = qMax(0, mapPixelWidth - width());
     const int maxOffsetY = qMax(0, mapPixelHeight - height());
 
-    m_offsetX = qBound(0, qMax(0, x) - width() / 2, maxOffsetX);
-    m_offsetY = qBound(0, qMax(0, y) - height() / 2, maxOffsetY);
+    const int offsetX = qBound(0, qMax(0, x) - width() / 2, maxOffsetX);
+    const int offsetY = qBound(0, qMax(0, y) - height() / 2, maxOffsetY);
+    if (offsetX != m_offsetX || offsetY != m_offsetY) {
+        m_offsetX = offsetX;
+        m_offsetY = offsetY;
+        refreshCropHint();
+    }
     update();
+}
+
+void MapWidget::setInputBlocked(bool blocked) {
+    m_inputBlocked = blocked;
+    if (blocked) clearCropHint();
+}
+
+void MapWidget::clearCropHint() {
+    m_hoverPosition = QPoint(-1, -1);
+    m_cropHint->hide();
+}
+
+void MapWidget::mouseMoveEvent(QMouseEvent *event) {
+    if (m_inputBlocked) return;
+    const auto point = event->position();
+    const QPoint position(qFloor(point.x()), qFloor(point.y()));
+    const QPoint previousTile = mapPointToTile(m_hoverPosition);
+    m_hoverPosition = position;
+    if (previousTile != mapPointToTile(position)) refreshCropHint();
+}
+
+void MapWidget::leaveEvent(QEvent *event) {
+    clearCropHint();
+    QWidget::leaveEvent(event);
+}
+
+void MapWidget::refreshCropHint() {
+    if (m_hoverPosition.x() < 0) return;
+    const QPoint tile = mapPointToTile(m_hoverPosition);
+    const CropProgress crop = m_worldState.cropAt(tile);
+    if (crop.type == CropType::None) {
+        m_cropHint->hide();
+        return;
+    }
+    const auto &definition = CropCatalog::definition(crop.type);
+    const QString text = crop.growthDays >= definition.growthDays
+        ? QStringLiteral("%1 · 已成熟，可空手收获").arg(definition.localizedName)
+        : QStringLiteral("%1 · 生长 %2 / %3 天 · %4")
+              .arg(definition.localizedName)
+              .arg(crop.growthDays + (crop.offSeasonHalfGrowth ? 0.5 : 0.0), 0, 'f',
+                   crop.offSeasonHalfGrowth ? 1 : 0)
+              .arg(definition.growthDays)
+              .arg(crop.wateredToday ? QStringLiteral("今天已浇水") : QStringLiteral("今天未浇水"));
+    if (m_cropHint->text() != text) {
+        m_cropHint->setText(text);
+        m_cropHint->adjustSize();
+    }
+    const int tileLeft = tile.x() * m_tileWidth - m_offsetX;
+    const int tileTop = tile.y() * m_tileHeight - m_offsetY;
+    const int left = qBound(0, tileLeft + (m_tileWidth - m_cropHint->width()) / 2,
+                            qMax(0, width() - m_cropHint->width()));
+    const int above = tileTop - m_cropHint->height() - 3;
+    m_cropHint->move(left, above >= 0 ? above : tileTop + m_tileHeight + 3);
+    if (m_cropHint->isHidden()) {
+        m_cropHint->raise();
+        m_cropHint->show();
+    }
 }
 
 void MapWidget::mousePressEvent(QMouseEvent *event) {
@@ -243,7 +315,7 @@ bool MapWidget::isInteractionTile(const QPoint &tilePos) const {
 
 bool MapWidget::cultivateTile(const QPoint &tilePos) {
     if (isInteractionTile(tilePos)) {
-        emit farmingFeedback(QStringLiteral("互动区域不能耕种，请选草地"));
+        emit farmingFeedback(QStringLiteral("互动区域不能耕种，请到指定田区"));
         return false;
     }
     if (m_worldState.cultivate(tilePos)) {
@@ -256,11 +328,11 @@ bool MapWidget::cultivateTile(const QPoint &tilePos) {
     if (m_worldState.isPlantable(tilePos))
         emit farmingFeedback(QStringLiteral("这里可以直接播种"));
     else if (m_worldState.isPathTile(tilePos))
-        emit farmingFeedback(QStringLiteral("道路不能耕种，请选草地"));
+        emit farmingFeedback(QStringLiteral("道路不能耕种，请到指定田区"));
     else if (m_worldState.cropGidAt(tilePos) != 0)
         emit farmingFeedback(QStringLiteral("这里已经种有作物"));
     else
-        emit farmingFeedback(QStringLiteral("这里不能耕种，请选草地"));
+        emit farmingFeedback(QStringLiteral("请到指定田区翻土"));
     return false;
 }
 
@@ -276,6 +348,12 @@ bool MapWidget::plantSeed(const QPoint &tilePos, CropType cropType) {
     const qint64 gameMinute = m_getGameMinutes ? m_getGameMinutes() : 0;
     const int gameDay = static_cast<int>(gameMinute / (24 * 60));
     if (!isPlantable(tilePos)) {
+        if (m_worldState.cropGidAt(tilePos) != 0)
+            emit farmingFeedback(QStringLiteral("这里已经种有作物"));
+        else if (isTileCultivatable(tilePos))
+            emit farmingFeedback(QStringLiteral("请先用锄头翻土，再播种"));
+        else
+            emit farmingFeedback(QStringLiteral("请到指定田区播种"));
         return false;
     }
     if (!CropCatalog::canPlantOnDay(cropType, gameDay)) {
@@ -347,14 +425,39 @@ DayAdvanceResult MapWidget::advanceDay(int completedDay,
                                        std::function<int()> randomPercent) {
     const DayAdvanceResult result =
         m_worldState.advanceDay(completedDay, std::move(randomPercent));
+    refreshCropHint();
     update();
     return result;
 }
 
 DayAdvanceResult MapWidget::advanceThroughDay(int completedDay) {
     const auto result = m_worldState.advanceThroughDay(completedDay);
+    refreshCropHint();
     update();
     return result;
+}
+
+QPoint MapWidget::prepareDemoCrops() {
+    const auto day = m_getGameMinutes ? m_getGameMinutes() / (24 * 60) : 0;
+    const QPoint stand = m_worldState.prepareDemoCrops(int(day));
+    if (stand.x() >= 0) {
+        refreshCropHint();
+        update();
+    }
+    return stand;
+}
+
+int MapWidget::setDemoCropStage(int stage) {
+    if (stage < 0 || stage > 3) return 0;
+    prepareDemoCrops();
+    const int count = m_worldState.setDemoCropStage(stage);
+    refreshCropHint();
+    update();
+    return count;
+}
+
+void MapWidget::shiftDemoCropDates(int days) {
+    m_worldState.shiftDemoCropDates(days);
 }
 
 bool MapWidget::chopTree(const QPoint &tile) {

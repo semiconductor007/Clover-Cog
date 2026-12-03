@@ -5,6 +5,7 @@
 #include <QRandomGenerator>
 #include <QtGlobal>
 #include <algorithm>
+#include <limits>
 
 namespace {
 
@@ -43,6 +44,7 @@ bool isPlantableSoilGid(int gid) {
 void WorldState::initialize(const MapData &mapData) {
     m_mapWidth = qMax(0, mapData.mapWidth);
     m_mapHeight = qMax(0, mapData.mapHeight);
+    m_fieldPlots = mapData.fieldPlots;
     m_pathLayer = normalizedLayer(mapData.pathLayer, m_mapWidth, m_mapHeight);
     m_cultivatableLayer = normalizedLayer(mapData.cultivatableLayer,
                                           m_mapWidth, m_mapHeight);
@@ -144,8 +146,12 @@ bool WorldState::isPathTile(const QPoint &tilePos) const {
     return isValidTile(tilePos) && m_pathLayer.at(tilePos.y()).at(tilePos.x()) != 0;
 }
 
+bool WorldState::isDesignatedField(const QPoint &tilePos) const {
+    return isValidTile(tilePos) && m_fieldPlots.contains(tilePos);
+}
+
 bool WorldState::isTileCultivatable(const QPoint &tilePos) const {
-    return isValidTile(tilePos) && !isPathTile(tilePos) &&
+    return isDesignatedField(tilePos) && !isPathTile(tilePos) &&
            m_collisionLayer.at(tilePos.y()).at(tilePos.x()) == 0 &&
            m_cultivatableLayer.at(tilePos.y()).at(tilePos.x()) ==
                GameConstants::CultivatableGrassGid &&
@@ -161,7 +167,8 @@ bool WorldState::cultivate(const QPoint &tilePos) {
 }
 
 bool WorldState::isPlantable(const QPoint &tilePos) const {
-    return isValidTile(tilePos) &&
+    return isDesignatedField(tilePos) && !isPathTile(tilePos) &&
+           m_collisionLayer.at(tilePos.y()).at(tilePos.x()) == 0 &&
            isPlantableSoilGid(m_cultivatedLayer.at(tilePos.y()).at(tilePos.x())) &&
            m_cropLayer.at(tilePos.y()).at(tilePos.x()) == 0;
 }
@@ -173,9 +180,13 @@ bool WorldState::plantSeed(const QPoint &tilePos, CropType cropType,
         gameDay <= m_lastCompletedDay || !CropCatalog::canPlantOnDay(cropType, gameDay)) {
         return false;
     }
-    m_crops.insert(tilePos, CropState{cropType, gameDay, 0});
-    m_cropLayer[tilePos.y()][tilePos.x()] = definition.stageGids.first();
+    placeSeed(tilePos, cropType, gameDay);
     return true;
+}
+
+void WorldState::placeSeed(const QPoint &tile, CropType type, int gameDay) {
+    m_crops.insert(tile, CropState{type, gameDay, 0});
+    m_cropLayer[tile.y()][tile.x()] = CropCatalog::stageGid(type, 0);
 }
 
 bool WorldState::waterTile(const QPoint &tilePos) {
@@ -189,6 +200,12 @@ bool WorldState::waterTile(const QPoint &tilePos) {
 
 bool WorldState::isWatered(const QPoint &tilePos) const {
     return isValidTile(tilePos) && m_wateredTiles.contains(tilePos);
+}
+
+CropProgress WorldState::cropAt(const QPoint &tilePos) const {
+    const auto crop = m_crops.constFind(tilePos);
+    if (crop == m_crops.cend()) return {};
+    return {crop->type, crop->growthDays, crop->offSeasonHalfGrowth, isWatered(tilePos)};
 }
 
 FertilizeResult WorldState::fertilize(const QPoint &tilePos) {
@@ -341,6 +358,61 @@ DayAdvanceResult WorldState::advanceThroughDay(int completedDay) {
         m_lastCompletedDay = completedDay;
     }
     return total;
+}
+
+QPoint WorldState::prepareDemoCrops(int gameDay) {
+    if (!m_crops.isEmpty() || gameDay <= m_lastCompletedDay) return {-1, -1};
+    const auto types = CropCatalog::cropTypes();
+    const int count = int(types.size());
+    for (int y = 0; y + 2 < m_mapHeight; ++y) {
+        for (int x = 0; x + count <= m_mapWidth; ++x) {
+            // Leave space below the display row for the player's sprite.
+            const QPoint stand(x + (count - 1) / 2, y + 2);
+            if (m_collisionLayer[stand.y()][stand.x()] || hasTreeAt(stand)) continue;
+            int free = 0;
+            while (free < count) {
+                const QPoint tile(x + free, y);
+                if ((!isTileCultivatable(tile) && !isPlantable(tile)) || hasTreeAt(tile)) break;
+                ++free;
+            }
+            if (free != count) continue;
+            for (int i = 0; i < count; ++i) {
+                const QPoint tile(x + i, y);
+                cultivate(tile);
+                // The isolated demo exhibits all four types together in any season.
+                placeSeed(tile, types[i], gameDay);
+            }
+            return stand;
+        }
+    }
+    return {-1, -1};
+}
+
+int WorldState::setDemoCropStage(int stage) {
+    constexpr int lastStage = 3;
+    if (stage < 0 || stage > lastStage) return 0;
+    for (auto it = m_crops.begin(); it != m_crops.end(); ++it) {
+        auto &crop = it.value();
+        const int maturity = CropCatalog::definition(crop.type).growthDays;
+        // stageGid rounds down. Round up here to reach the chosen visible frame.
+        const int days = (stage * maturity + lastStage - 1) / lastStage;
+        if (days > crop.growthDays || stage == lastStage) crop.fertilizerBonusPending = false;
+        crop.growthDays = days;
+        crop.offSeasonHalfGrowth = false;
+        m_cropLayer[it.key().y()][it.key().x()] = CropCatalog::stageGid(crop.type, days);
+    }
+    return int(m_crops.size());
+}
+
+void WorldState::shiftDemoCropDates(int days) {
+    if (days <= 0) return;
+    const int limit = std::numeric_limits<int>::max() - days;
+    if (m_lastCompletedDay > limit ||
+        std::any_of(m_crops.cbegin(), m_crops.cend(), [limit](const CropState &crop) {
+            return crop.plantedDay > limit;
+        })) return;
+    m_lastCompletedDay += days;
+    for (auto &crop : m_crops) crop.plantedDay += days;
 }
 
 int WorldState::cropGidAt(const QPoint &tilePos) const {

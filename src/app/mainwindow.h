@@ -17,6 +17,7 @@
 #include <QPointer>
 
 class DayNightOverlay;
+class DemoControls;
 class FarmPanel;
 class FarmHud;
 class QDialog;
@@ -32,7 +33,8 @@ class WakeSummaryPage;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
-    explicit MainWindow(QWidget *parent = nullptr);
+    enum class Mode { Play, Demo };
+    explicit MainWindow(QWidget *parent = nullptr, Mode mode = Mode::Play);
     int currentGameHour() const { return int(m_committedMinutes / 60 % 24); }
     int currentGameDay() const { return int(m_committedMinutes / (24 * 60)); }
     int currentGameMinute() const { return int(m_committedMinutes % 60); }
@@ -56,10 +58,14 @@ private:
     enum class WakeSaveState { None, Saved, Failed };
 
     enum class Page { Home, Farm, Pause };
-    void enterFarm();
+    void enterFarm(bool requireExistingSave);
     void pauseFarm();
     void resumeFarm();
     void showHome();
+    void openDemoWindow();
+    void startDemoFarm();
+    void setDemoTime(int day, int hour, int minute);
+    void refreshSaveInfo();
     bool readFarmSave(const QString &source, GameSaveData *data, QString *loadedPath) const;
     bool applyClock(ClockEvent event);
     void requestSleep();
@@ -90,10 +96,13 @@ private:
     void finishTrade(FarmPanel *dialog, const QString &receipt);
     bool saveGame(bool showError = true);
     bool writeGameSave(bool showError);
-    void loadGame();
+    bool loadGame(bool requireExistingSave);
     bool restoreGame(const GameSaveData &data);
     bool isCompatibleSave(const GameSaveData &data) const;
 
+    const Mode m_mode;
+    QPointer<MainWindow> m_demoWindow;
+    DemoControls *m_demoControls = nullptr;
     QStackedWidget *m_pages;
     FarmMenus *m_menus;
     QTimer *m_tick;

@@ -14,6 +14,7 @@ public:
 
 signals:
     void cropSaleRequested(CropType crop, int quantity);
+    void woodSaleRequested(int quantity);
     void saleRequested();
 
 private:
@@ -21,8 +22,10 @@ private:
         QLabel *count;
         QSpinBox *quantity;
         QPushButton *sell;
+        void setStock(int stock) const;
     };
-    QHash<CropType, Line> m_lines;
+    QHash<CropType, Line> m_cropLines;
+    Line m_wood{};
     QLabel *m_total = nullptr;
     QPushButton *m_sell = nullptr;
 };

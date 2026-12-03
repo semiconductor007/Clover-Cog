@@ -23,6 +23,7 @@ class CoreTests : public QObject {
 
 private slots:
     void wholeTreesChopPersistAndGiveWood();
+    void demoControlsSetCatalogStagesAndShiftDates();
     void upgradedAxeKeepsTreeYields();
     void woodFullBagAndInvalidActionsAreAtomic();
     void gameClockConvertsElapsedTime();
@@ -42,6 +43,7 @@ private slots:
     void mapLoaderValidatesAndInitializesLayers();
     void mapLoaderPreservesDynamicLayerOrder();
     void worldStateHandlesFarmingAndTrees();
+    void legacyCropsOutsideDesignatedFieldsCanFinish();
     void cropDefinitionsControlGrowthAndYield();
     void dailyWateringControlsGrowthAndSoilRecovery();
     void inventoryEnforcesWholeHarvestCapacity();
@@ -49,6 +51,52 @@ private slots:
     void seedsAreConsumedAndPurchasedAtomically();
     void saveManagerRoundTripsGameStateAndKeepsBackup();
 };
+
+void CoreTests::demoControlsSetCatalogStagesAndShiftDates() {
+    MapData map;
+    map.mapWidth = 6;
+    map.mapHeight = 3;
+    map.fieldPlots = QRect(1, 0, 4, 1);
+    map.cultivatableLayer = QVector<QVector<int>>(3, QVector<int>(6, GameConstants::CultivatableGrassGid));
+    WorldState world;
+    world.initialize(map);
+    QCOMPARE(world.prepareDemoCrops(0), QPoint(2, 2));
+    QCOMPARE(world.prepareDemoCrops(0), QPoint(-1, -1));
+    const auto types = CropCatalog::cropTypes();
+    const QPoint wheat(1, 0);
+    QCOMPARE(world.cropAt(wheat).type, CropType::Wheat);
+    QVERIFY(world.waterTile(wheat));
+    QVERIFY(world.fertilize(wheat).success);
+    world.shiftDemoCropDates(7);
+    const auto shifted = world.snapshot();
+    QCOMPARE(shifted.lastCompletedDay, 6);
+    for (const auto &crop : shifted.crops) QCOMPARE(crop.plantedDay, 7);
+    QVERIFY(world.isWatered(wheat));
+    QVERIFY(world.hasPendingFertilizerBonus(wheat));
+    QCOMPARE(world.advanceDay(6, []{ return 99; }).cropsAdvanced, 0);
+    QCOMPARE(world.advanceDay(7, []{ return 99; }).cropsAdvanced, 1);
+    QCOMPARE(world.cropAt(wheat).growthDays, 2);
+
+    for (const int stage : {0, 1, 2, 3, 0, 3}) {
+        QCOMPARE(world.setDemoCropStage(stage), 4);
+        for (int i = 0; i < types.size(); ++i) {
+            const QPoint tile(i + 1, 0);
+            QCOMPARE(world.cropAt(tile).type, types[i]);
+            QCOMPARE(world.cropGidAt(tile), CropCatalog::definition(types[i]).stageGids.at(stage));
+            QCOMPARE(world.previewHarvest(tile).isValid(), stage == 3);
+        }
+        QVERIFY(world.restore(world.snapshot()));
+    }
+    QCOMPARE(world.setDemoCropStage(-1), 0);
+    QCOMPARE(world.setDemoCropStage(4), 0);
+    for (int i = 0; i < types.size(); ++i) {
+        const QPoint tile(i + 1, 0);
+        QCOMPARE(world.harvest(tile).type, types[i]);
+        QVERIFY(!world.harvest(tile).isValid());
+    }
+    QCOMPARE(world.prepareDemoCrops(8), QPoint(2, 2));
+    QCOMPARE(world.setDemoCropStage(1), 4);
+}
 
 void CoreTests::wholeTreesChopPersistAndGiveWood() {
     MapData map; QString error;
@@ -274,6 +322,7 @@ void CoreTests::worldStateHandlesFarmingAndTrees() {
     data.mapWidth = 2;
     data.mapHeight = 2;
     data.cultivatableLayer = {{GameConstants::CultivatableGrassGid, GameConstants::CultivatableGrassGid}, {0, 0}};
+    data.fieldPlots = QRect(0, 0, data.mapWidth, data.mapHeight);
     data.cultivatedLayer = {{0, 0}, {123, 0}};
     data.cropLayer = {{0, 0}, {0, 0}};
     data.treeLayer = {{0, 7}, {0, 0}};
@@ -326,6 +375,35 @@ void CoreTests::worldStateHandlesFarmingAndTrees() {
     QVERIFY(!state.harvest(QPoint(2, 0)).isValid());
 }
 
+void CoreTests::legacyCropsOutsideDesignatedFieldsCanFinish() {
+    MapData map;
+    map.mapWidth = 3;
+    map.mapHeight = 1;
+    map.fieldPlots = QRect(0, 0, 1, 1);
+    map.cultivatableLayer = {{13, 13, 13}};
+    WorldState world;
+    world.initialize(map);
+    const QPoint field(0, 0), oldCrop(1, 0), oldEmptySoil(2, 0);
+    QVERIFY(!world.plantSeed(field, CropType::Wheat, 0));
+    QVERIFY(world.cultivate(field));
+    QVERIFY(world.plantSeed(field, CropType::Wheat, 0));
+    QVERIFY(!world.cultivate(oldCrop));
+
+    auto oldSave = world.snapshot();
+    oldSave.cultivatedLayer[0][1] = GameConstants::CultivatedTileGid;
+    oldSave.cultivatedLayer[0][2] = GameConstants::CultivatedTileGid;
+    oldSave.crops.append({oldCrop, CropType::Wheat, 0, 2, false, false});
+    QVERIFY(world.restore(oldSave));
+    QVERIFY(!world.plantSeed(oldEmptySoil, CropType::Wheat, 0));
+    QVERIFY(world.waterTile(oldCrop));
+    world.advanceDay(0, [] { return 99; });
+    QCOMPARE(world.harvest(oldCrop).type, CropType::Wheat);
+    QVERIFY(!world.harvest(oldCrop).isValid());
+    QVERIFY(!world.plantSeed(oldCrop, CropType::Wheat, 1));
+    QVERIFY(!world.cultivate(oldCrop));
+    QVERIFY(world.cropGidAt(field) != 0);
+}
+
 void CoreTests::cropDefinitionsControlGrowthAndYield() {
     const CropDefinition &wheat = CropCatalog::definition(CropType::Wheat);
     const CropDefinition &potato = CropCatalog::definition(CropType::Potato);
@@ -341,6 +419,7 @@ void CoreTests::cropDefinitionsControlGrowthAndYield() {
     MapData data;
     data.mapWidth = 1;
     data.mapHeight = 1;
+    data.fieldPlots = QRect(0, 0, data.mapWidth, data.mapHeight);
     data.cultivatedLayer = {{GameConstants::CultivatedTileGid}};
     WorldState state;
     state.initialize(data);
@@ -365,6 +444,7 @@ void CoreTests::dailyWateringControlsGrowthAndSoilRecovery() {
     data.mapHeight = 1;
     data.cultivatableLayer = {{GameConstants::CultivatableGrassGid,
                                GameConstants::CultivatableGrassGid}};
+    data.fieldPlots = QRect(0, 0, data.mapWidth, data.mapHeight);
     data.cultivatedLayer = {{GameConstants::CultivatedTileGid,
                              GameConstants::CultivatedTileGid}};
     data.cropLayer = {{0, 0}};
@@ -406,6 +486,7 @@ void CoreTests::inventoryEnforcesWholeHarvestCapacity() {
     MapData data;
     data.mapWidth = 1;
     data.mapHeight = 1;
+    data.fieldPlots = QRect(0, 0, data.mapWidth, data.mapHeight);
     data.cultivatedLayer = {{GameConstants::CultivatedTileGid}};
     WorldState state;
     state.initialize(data);
@@ -486,6 +567,7 @@ void CoreTests::saveManagerRoundTripsGameStateAndKeepsBackup() {
     mapData.mapHeight = 1;
     mapData.cultivatableLayer = {{GameConstants::CultivatableGrassGid,
                                   GameConstants::CultivatableGrassGid}};
+    mapData.fieldPlots = QRect(0, 0, mapData.mapWidth, mapData.mapHeight);
     mapData.cultivatedLayer = {{0, 0}};
     mapData.cropLayer = {{0, 0}};
 
@@ -603,6 +685,7 @@ void CoreTests::cropCatalogHasIndependentStagesAndIcons() {
 
 void CoreTests::seasonalPlantingPreservesSeedsAndExistingCrops() {
     MapData data; data.mapWidth=2; data.mapHeight=1;
+    data.fieldPlots = QRect(0, 0, data.mapWidth, data.mapHeight);
     data.cultivatedLayer={{135,135}};
     WorldState world; world.initialize(data);
     EconomyService economy;
@@ -656,18 +739,26 @@ void CoreTests::offSeasonProgressSurvivesCatchupAndReturningSeason() {
     MapData map;
     map.mapWidth = 1;
     map.mapHeight = 1;
+    map.fieldPlots = QRect(0, 0, map.mapWidth, map.mapHeight);
     map.cultivatedLayer = {{135}};
     WorldState world;
     world.initialize(map);
     const QPoint field(0, 0);
     QVERIFY(world.plantSeed(field, CropType::Carrot, 6));
+    QCOMPARE(world.cropAt(field).type, CropType::Carrot);
+    QCOMPARE(world.cropAt({-1, -1}).type, CropType::None);
     world.advanceDay(6);
     QVERIFY(world.waterTile(field));
+    QVERIFY(world.cropAt(field).wateredToday);
     const auto summer = world.advanceThroughDay(13); // One watered summer day, six dry.
     QCOMPARE(summer.cropsAdvanced, 1);
     QCOMPARE(summer.cropsStalled, 6);
     QCOMPARE(world.snapshot().crops.first().growthDays, 0);
     QVERIFY(world.snapshot().crops.first().offSeasonHalfGrowth);
+    const auto progress = world.cropAt(field);
+    QCOMPARE(progress.growthDays, 0);
+    QVERIFY(progress.offSeasonHalfGrowth);
+    QVERIFY(!progress.wateredToday);
 
     QVERIFY(world.waterTile(field));
     world.advanceThroughDay(20); // First autumn watering grants a full day.
@@ -698,6 +789,7 @@ void CoreTests::allCropTypesCompleteTheEconomicLoop() {
         MapData map;
         map.mapWidth = 1;
         map.mapHeight = 1;
+        map.fieldPlots = QRect(0, 0, map.mapWidth, map.mapHeight);
         map.cultivatedLayer = {{GameConstants::CultivatedTileGid}};
         WorldState world;
         world.initialize(map);
@@ -741,6 +833,7 @@ void CoreTests::catchingUpAQuietFarmMatchesDailySettlement() {
     MapData map;
     map.mapWidth = 3;
     map.mapHeight = 1;
+    map.fieldPlots = QRect(0, 0, map.mapWidth, map.mapHeight);
     map.cultivatedLayer = {{135, 135, 135}};
     WorldState daily;
     daily.initialize(map);
@@ -774,7 +867,9 @@ void CoreTests::catchingUpAQuietFarmMatchesDailySettlement() {
 }
 
 void CoreTests::fertilizerWaitsForWaterAndAppliesOnce() {
-    MapData data;data.mapWidth=1;data.mapHeight=1;data.cultivatedLayer={{135}};
+    MapData data;data.mapWidth=1;data.mapHeight=1;
+    data.fieldPlots = QRect(0, 0, data.mapWidth, data.mapHeight);
+    data.cultivatedLayer={{135}};
     WorldState world;world.initialize(data);
     QVERIFY(world.plantSeed({0,0},CropType::Wheat,0));
     QVERIFY(world.fertilize({0,0}).success);
@@ -799,7 +894,9 @@ void CoreTests::fertilizerWaitsForWaterAndAppliesOnce() {
 }
 
 void CoreTests::fertilizerRejectsInvalidTargetsAndSnapshots() {
-    MapData data;data.mapWidth=2;data.mapHeight=1;data.cultivatedLayer={{135,135}};
+    MapData data;data.mapWidth=2;data.mapHeight=1;
+    data.fieldPlots = QRect(0, 0, data.mapWidth, data.mapHeight);
+    data.cultivatedLayer={{135,135}};
     WorldState world;world.initialize(data);
     QCOMPARE(world.fertilize({-1,0}).failure,FertilizeFailure::InvalidTile);
     QCOMPARE(world.fertilize({0,0}).failure,FertilizeFailure::NoCrop);
@@ -824,7 +921,9 @@ void CoreTests::fertilizerRejectsInvalidTargetsAndSnapshots() {
 }
 
 void CoreTests::fertilizedCropsSaveAndRejectMalformedFlags() {
-    MapData map;map.mapWidth=1;map.mapHeight=1;map.cultivatedLayer={{135}};
+    MapData map;map.mapWidth=1;map.mapHeight=1;
+    map.fieldPlots = QRect(0, 0, map.mapWidth, map.mapHeight);
+    map.cultivatedLayer={{135}};
     WorldState world;world.initialize(map);
     for (int day=0;day<14;++day) world.advanceDay(day,[](){return 99;});
     QVERIFY(world.plantSeed({0,0},CropType::Beet,14));

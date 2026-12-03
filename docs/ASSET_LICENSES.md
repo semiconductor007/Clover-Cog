@@ -1,5 +1,9 @@
 # 素材来源与许可核对记录
 
+游戏内 `sprout/Tilled_Dirt_Wide_v2.png` 的耕土边、角与中心在现有 Sprout Lands 图集上重新配色，加入土粒和田垄。Tiled 和运行时使用同一张游戏图，原包保留。
+
+全屏首页的农场场景使用 Cup Nooble 的 Sprout Lands 地图素材拼合。木牌取自 Premium UI 的 `UI Big Play Button.png` 空白两帧，沿用原框绘制绿色选中和按下状态。选中箭头取自 `Triangle Mouse icon 1.png`。三项中文菜单采用 GNU Unifont 16.0.04 渲染为位图，标题沿用确认稿的固定像素字样。美术成品位于 `resources/ui/home/`。[Sprout Lands UI 条款](../resources/ui/NOTICE.txt) · [GNU Unifont](https://unifoundry.com/unifont/index.html)
+
 右上角面板的金币图标 `resources/ui/hud-coins.png` 来自 Cup Nooble 的 Sprout Lands Premium UI Pack（`UI Sprites/Icons/special icons/coins.png`），边框复用已登记的背包图集。[UI 素材许可](../resources/ui/NOTICE.txt)
 
 2026-11-18 砍树新增实际使用图集：resources/trees/fall.png与materials.png分别原样取自
@@ -43,7 +47,7 @@ UI 由 Cup Nooble 制作。Basic 素材沿用[随包说明](../sprout/Sprout%20L
 
 ## 本轮实际选用的界面素材
 
-2026-11-14 按用户明确指定，新增选用同一 Premium UI 包的 `emojis/emoji style ui/inventory_example_with_slots.png`，原样复制为 `resources/ui/inventory-hotbar.png`，QRC 为 `:/farm-ui/hotbar.png`。SHA256：`60C62708FABFC6DD3FA6847E019035534345C196EB43D823DFF2AC1E746EFCD9`。游戏物品栏和背包首排均按原图七格呈现，上方爱心为原图装饰，不新增生命值规则；沿用 Cup Nooble 署名和本文件已有 UI 包条款记录，未上传整包。
+七格物品栏取自 Cup Nooble 的 Sprout Lands Premium UI Pack，源图为 `emojis/emoji style ui/inventory_example_with_slots.png`（原图 SHA256 为 `60C62708FABFC6DD3FA6847E019035534345C196EB43D823DFF2AC1E746EFCD9`）。游戏使用的 `resources/ui/inventory-hotbar.png` 去除了顶部五颗装饰爱心，沿用源图尺寸及七格坐标。农场底栏、背包和储物界面的随身栏共用 `:/farm-ui/hotbar.png`。
 
 物品格使用 Cup Nooble 的 Sprout Lands Premium UI Pack 中的 `Inventory_Blocks_Spritesheet.png`，仓库文件为 `resources/ui/inventory-slots.png`，QRC 路径为 `:/farm-ui/slots.png`。基础肥料图标取自已有 Sprout Lands 物品图集的首格土壤块。浇水与收获使用本项目新制作的两个短音效，随 `farm-sounds.qrc` 载入。
 

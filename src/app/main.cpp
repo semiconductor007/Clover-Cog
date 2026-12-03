@@ -7,7 +7,9 @@ int main(int argc, char *argv[]) {
     QApplication::setApplicationName(QStringLiteral("Clover-Cog"));
 
 
-    MainWindow mainWindow;
+    const auto mode = app.arguments().contains(QStringLiteral("--demo"))
+        ? MainWindow::Mode::Demo : MainWindow::Mode::Play;
+    MainWindow mainWindow(nullptr, mode);
     mainWindow.showFullScreen();
 
     return app.exec();

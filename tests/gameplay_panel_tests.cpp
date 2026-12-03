@@ -84,14 +84,23 @@ MapWidget *gameMap(MainWindow &game) {
     return nullptr;
 }
 
-bool clickMapTile(MainWindow &game, MapWidget *map, const QPoint &tile) {
-    auto *view = game.findChild<QGraphicsView *>();
+QWidget *demoTools(MainWindow &game, MapWidget *map) {
+    if (auto *tools = game.findChild<QWidget *>("demoControls")) return tools;
+    return map->window()->findChild<QWidget *>("demoControls");
+}
+
+QPoint viewportPointForTile(QGraphicsView *view, MapWidget *map, const QPoint &tile) {
     QWidget *canvas = map->window();
-    if (!view || !canvas->graphicsProxyWidget()) return false;
+    if (!view || !canvas->graphicsProxyWidget()) return {-1, -1};
     const QPoint point(tile.x() * map->tileWidth() + map->tileWidth() / 2 - map->offsetX(),
                        tile.y() * map->tileHeight() + map->tileHeight() / 2 - map->offsetY());
-    const QPoint screen = view->mapFromScene(canvas->graphicsProxyWidget()->mapToScene(map->mapTo(canvas, point)));
-    if (!view->viewport()->rect().contains(screen)) return false;
+    return view->mapFromScene(canvas->graphicsProxyWidget()->mapToScene(map->mapTo(canvas, point)));
+}
+
+bool clickMapTile(MainWindow &game, MapWidget *map, const QPoint &tile) {
+    auto *view = game.findChild<QGraphicsView *>();
+    const QPoint screen = viewportPointForTile(view, map, tile);
+    if (!view || !view->viewport()->rect().contains(screen)) return false;
     QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, screen);
     return true;
 }
@@ -103,13 +112,18 @@ private slots:
     void initTestCase();
     void init();
     void cleanup();
+    void normalFarmOffersDemoOnlyFromPause();
+    void demoJumpsPreserveFarmAndPauseGuards();
+    void demoCropStagesHarvestWithoutTouchingSave();
     void wakeSoundResource();
     void wakeSoundDropsUnavailableCues_data();
     void wakeSoundDropsUnavailableCues();
     void wakeSoundPlaysOncePerNotification();
     void wakeSoundWithoutOutput();
     void wakeSoundIgnoresNaturalSeasonChange();
+    void emptySlotKeepsNewFarmUnstarted();
     void homeGuideLeavesFilesUntouched();
+    void missingSaveAtConfirmationStaysInMenu();
     void pauseSaveFailureStaysInFarm();
     void closeSaveFailure_data();
     void closeSaveFailure();
@@ -131,12 +145,13 @@ private slots:
     void continueVersionThreeNextToNewFence();
     void fullBackpackAtStorage();
     void newFarmFinancesItsNextCrop();
+    void inspectCropSellWoodAndContinue();
 
 private:
     std::unique_ptr<QTemporaryDir> m_directory;
     MapData m_mapData;
     GameSaveData m_fixture;
-    QPoint m_field{31, 18};
+    QPoint m_field{12, 9};
 
     QString path() const { return SaveManager::defaultSavePath(); }
     QString oldPath() const { return SaveManager::legacySavePath(); }
@@ -298,6 +313,182 @@ void GameplayPanelTests::cleanup() {
     m_directory.reset();
 }
 
+void GameplayPanelTests::normalFarmOffersDemoOnlyFromPause() {
+    MainWindow game;
+    showGame(game);
+    auto *map = gameMap(game);
+    QVERIFY(map);
+    QVERIFY(!demoTools(game, map));
+    auto *launch = game.findChild<QPushButton *>("launchDemoFarm");
+    QVERIFY(launch && !launch->isVisible());
+    QTest::keyClick(game.findChild<QGraphicsView *>(), Qt::Key_Escape);
+    QTRY_VERIFY(launch->isVisible() && launch->isEnabled());
+    const int pausedDay = game.currentGameDay(), pausedHour = game.currentGameHour();
+    const auto demos = [&] {
+        QList<MainWindow *> result;
+        for (auto *window : QApplication::topLevelWidgets()) {
+            auto *other = qobject_cast<MainWindow *>(window);
+            if (other && other != &game && other->isVisible()) result.append(other);
+        }
+        return result;
+    };
+    QTest::mouseClick(launch, Qt::LeftButton);
+    QTRY_COMPARE(demos().size(), 1);
+    auto *demo = demos().first();
+    QVERIFY(demo->isFullScreen());
+    auto *demoMap = gameMap(*demo);
+    QVERIFY(demoMap && demoTools(*demo, demoMap));
+    launch->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(demos(), QList<MainWindow *>{demo});
+    QVERIFY(demo->close());
+    QTRY_VERIFY(demos().isEmpty());
+    QVERIFY(launch->isVisible() && map->isInputBlocked());
+    QCOMPARE(game.currentGameDay(), pausedDay);
+    QCOMPARE(game.currentGameHour(), pausedHour);
+    QVERIFY(game.close());
+}
+
+void GameplayPanelTests::demoJumpsPreserveFarmAndPauseGuards() {
+    MainWindow demo(nullptr, MainWindow::Mode::Demo);
+    demo.show();
+    auto *map = gameMap(demo);
+    auto *view = demo.findChild<QGraphicsView *>();
+    QVERIFY(map && view && view->isVisible());
+    auto *tools = demoTools(demo, map);
+    QVERIFY(tools && tools->isVisible());
+    auto *day = tools->findChild<QPushButton *>("demoDay");
+    auto *night = tools->findChild<QPushButton *>("demoNight");
+    auto *mature = tools->findChild<QPushButton *>("demoMature");
+    auto *toggle = tools->findChild<QPushButton *>("demoToggle");
+    QVERIFY(day && night && mature && toggle);
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QVERIFY(!day->isVisible());
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QVERIFY(day->isVisible());
+    QTest::mouseClick(day, Qt::LeftButton);
+    QCOMPARE(demo.currentGameHour(), 9);
+    QCOMPARE(demo.currentGameMinute(), 0);
+    QTest::mouseClick(night, Qt::LeftButton);
+    QCOMPARE(demo.currentGameHour(), 21);
+    QCOMPARE(demo.currentGameMinute(), 0);
+
+    const auto before = map->worldSnapshot();
+    QVERIFY(!before.crops.isEmpty());
+    const QPoint tile = before.crops.first().tilePos;
+    if (!before.wateredTiles.contains(tile)) QVERIFY(map->waterTile(tile));
+    const auto watered = map->worldSnapshot();
+    const auto firstDay = SeasonCalendar::dateForDay(demo.currentGameDay());
+    QVERIFY(firstDay.season == Season::Spring);
+    QSignalSpy wake(&demo, &MainWindow::wakeSaved);
+    const char *const buttons[] = {"demoSummer", "demoAutumn", "demoWinter", "demoSpring"};
+    for (int i = 0; i < 4; ++i) {
+        auto *button = tools->findChild<QPushButton *>(buttons[i]);
+        QVERIFY(button && button->isVisible());
+        const int previousDay = demo.currentGameDay();
+        QTest::mouseClick(button, Qt::LeftButton);
+        const auto date = SeasonCalendar::dateForDay(demo.currentGameDay());
+        QCOMPARE(demo.currentGameDay(), previousDay + SeasonCalendar::DaysPerSeason);
+        QCOMPARE(date.season, static_cast<Season>((i + 1) % 4));
+        QCOMPARE(date.dayOfSeason, firstDay.dayOfSeason);
+        QCOMPARE(date.year, firstDay.year + (i == 3 ? 1 : 0));
+        QCOMPARE(demo.currentGameHour(), 21);
+        QVERIFY(!map->isInputBlocked());
+        const auto after = map->worldSnapshot();
+        QCOMPARE(after.wateredTiles, watered.wateredTiles);
+        QCOMPARE(after.cultivatedLayer, watered.cultivatedLayer);
+        QCOMPARE(after.crops.size(), watered.crops.size());
+        for (const auto &crop : after.crops) {
+            const auto previous = std::find_if(watered.crops.cbegin(), watered.crops.cend(),
+                [&](const SavedCropState &c) { return c.tilePos == crop.tilePos; });
+            QVERIFY(previous != watered.crops.cend());
+            QCOMPARE(crop.growthDays, previous->growthDays);
+        }
+    }
+    QCOMPARE(wake.count(), 0);
+    QTest::keyClick(view, Qt::Key_Escape);
+    QTRY_VERIFY(map->isInputBlocked());
+    const auto paused = map->worldSnapshot();
+    day->click();
+    mature->click();
+    QCOMPARE(demo.currentGameHour(), 21);
+    const auto stillPaused = map->worldSnapshot();
+    QCOMPARE(stillPaused.crops.size(), paused.crops.size());
+    for (qsizetype i = 0; i < paused.crops.size(); ++i) {
+        QCOMPARE(stillPaused.crops.at(i).tilePos, paused.crops.at(i).tilePos);
+        QCOMPARE(stillPaused.crops.at(i).growthDays, paused.crops.at(i).growthDays);
+    }
+    auto *resume = demo.findChild<QPushButton *>("resumeFarm");
+    QVERIFY(resume && resume->isVisible());
+    QTest::mouseClick(resume, Qt::LeftButton);
+    QTRY_VERIFY(!map->isInputBlocked());
+    QVERIFY(demo.close());
+    QVERIFY(!QFileInfo::exists(path()));
+    QVERIFY(!QFileInfo::exists(path() + ".bak"));
+}
+
+void GameplayPanelTests::demoCropStagesHarvestWithoutTouchingSave() {
+    const auto backupPath = path() + ".bak";
+    auto ordinary = m_fixture;
+    ordinary.gameMinutes = 18 * 1440LL + 15 * 60;
+    ordinary.lastProcessedDay = 18;
+    ordinary.world.lastCompletedDay = 17;
+    QVERIFY(SaveManager::save(path(), ordinary));
+    ordinary.economy.coins += 3;
+    QVERIFY(SaveManager::save(path(), ordinary));
+    const auto original = readBytes(path());
+    const auto backup = readBytes(backupPath);
+    QVERIFY(!original.isEmpty() && !backup.isEmpty() && original != backup);
+
+    MainWindow demo(nullptr, MainWindow::Mode::Demo);
+    demo.show();
+    auto *map = gameMap(demo);
+    QVERIFY(map);
+    auto *tools = demoTools(demo, map);
+    QVERIFY(tools && tools->isVisible());
+    QVERIFY(demo.currentGameDay() != ordinary.lastProcessedDay);
+    const auto start = map->worldSnapshot();
+    QVERIFY(!start.crops.isEmpty());
+    const char *const stages[] = {"demoSown", "demoSprout", "demoGrowing", "demoMature"};
+    for (int stage : {3, 0, 1, 2, 3}) {
+        auto *button = tools->findChild<QPushButton *>(stages[stage]);
+        QVERIFY(button && button->isVisible());
+        QTest::mouseClick(button, Qt::LeftButton);
+        const auto snapshot = map->worldSnapshot();
+        QCOMPARE(snapshot.crops.size(), start.crops.size());
+        for (const auto &crop : snapshot.crops) {
+            const auto &catalog = CropCatalog::definition(crop.type);
+            QCOMPARE(CropCatalog::stageGid(crop.type, crop.growthDays), catalog.stageGids.at(stage));
+            QCOMPARE(crop.growthDays == catalog.growthDays, stage == 3);
+        }
+    }
+    auto *player = map->findChild<ImageMovementWidget *>();
+    QVERIFY(player);
+    QTest::keyClick(player, Qt::Key_0);
+    QSignalSpy harvest(map, &MapWidget::cropHarvested);
+    for (const auto &crop : start.crops) {
+        QVERIFY(player->restorePosition(stationPosition(crop.tilePos)));
+        QVERIFY(clickMapTile(demo, map, crop.tilePos));
+    }
+    QCOMPARE(harvest.count(), start.crops.size());
+    QVERIFY(map->worldSnapshot().crops.isEmpty());
+    auto *sprout = tools->findChild<QPushButton *>("demoSprout");
+    QTest::mouseClick(sprout, Qt::LeftButton);
+    const auto replanted = map->worldSnapshot();
+    QCOMPARE(replanted.crops.size(), start.crops.size());
+    for (const auto &crop : replanted.crops) {
+        const auto &catalog = CropCatalog::definition(crop.type);
+        QCOMPARE(CropCatalog::stageGid(crop.type, crop.growthDays), catalog.stageGids.at(1));
+    }
+    QTest::keyClick(demo.findChild<QGraphicsView *>(), Qt::Key_Escape);
+    auto *finish = demo.findChild<QPushButton *>("saveReturnHome");
+    QTRY_VERIFY(finish && finish->isVisible());
+    QTest::mouseClick(finish, Qt::LeftButton);
+    QTRY_VERIFY(!demo.isVisible());
+    QCOMPARE(readBytes(path()), original);
+    QCOMPARE(readBytes(backupPath), backup);
+}
+
 void GameplayPanelTests::wakeSoundResource() {
     QFile wav(QStringLiteral(":/sounds/sleep_success.wav"));
     QVERIFY(wav.open(QIODevice::ReadOnly));
@@ -448,25 +639,98 @@ void GameplayPanelTests::wakeSoundIgnoresNaturalSeasonChange() {
     QVERIFY(game.close());
 }
 
+void GameplayPanelTests::emptySlotKeepsNewFarmUnstarted() {
+    MainWindow game;
+    game.show();
+    game.activateWindow();
+    auto *enter = game.findChild<QPushButton *>("enterFarm");
+    auto *load = game.findChild<QPushButton *>("loadFarm");
+    auto *guide = game.findChild<QPushButton *>("homeGuide");
+    auto *notice = game.findChild<QLabel *>("loadNotice");
+    auto *summary = game.findChild<QLabel *>("homeSaveSummary");
+    auto *confirm = game.findChild<QPushButton *>("confirmLoad");
+    auto *back = game.findChild<QPushButton *>("loadBack");
+    QVERIFY(enter && load && guide && notice && summary && confirm && back);
+    QVERIFY(enter->isVisible() && load->isVisible() && guide->isVisible());
+    QCOMPARE(enter->text(), QStringLiteral("继续游戏"));
+    QCOMPARE(load->text(), QStringLiteral("读取存档"));
+    QCOMPARE(guide->text(), QStringLiteral("玩法介绍"));
+    QVERIFY(enter->mapTo(&game, QPoint()).y() + enter->height() <= load->mapTo(&game, QPoint()).y());
+    QVERIFY(load->mapTo(&game, QPoint()).y() + load->height() <= guide->mapTo(&game, QPoint()).y());
+    QTRY_VERIFY(enter->hasFocus());
+    QTest::keyClick(enter, Qt::Key_Up);
+    QTRY_VERIFY(guide->hasFocus());
+    QTest::keyClick(guide, Qt::Key_Down);
+    QTRY_VERIFY(enter->hasFocus());
+    QTest::keyClick(enter, Qt::Key_Down);
+    QTRY_VERIFY(load->hasFocus());
+    QTest::keyClick(load, Qt::Key_Return);
+    QVERIFY(back->isVisible() && confirm->isVisible() && !confirm->isEnabled());
+    QVERIFY(notice->isVisible() && !notice->text().isEmpty());
+    QVERIFY(!summary->isVisible());
+    QTest::keyClick(back, Qt::Key_Escape);
+    QTRY_VERIFY(load->isVisible() && load->hasFocus());
+    QVERIFY(game.close());
+    QVERIFY(!QFileInfo::exists(path()));
+    QVERIFY(!QFileInfo::exists(path() + ".bak"));
+}
+
 void GameplayPanelTests::homeGuideLeavesFilesUntouched() {
-    QVERIFY(SaveManager::save(path(), m_fixture));
+    GameSaveData saved = m_fixture;
+    saved.lastProcessedDay = 16;
+    saved.world.lastCompletedDay = 15;
+    saved.gameMinutes = 16 * 1440 + 8 * 60;
+    saved.economy.coins = 42;
+    QVERIFY(SaveManager::save(path(), saved));
     const QByteArray before = readBytes(path());
     const QByteArray backup = readBytes(path() + ".bak");
     MainWindow game;
     game.show();
+    game.activateWindow();
     auto *enter = game.findChild<QPushButton *>("enterFarm");
+    auto *load = game.findChild<QPushButton *>("loadFarm");
+    auto *loadBack = game.findChild<QPushButton *>("loadBack");
     auto *guide = game.findChild<QPushButton *>("homeGuide");
     auto *back = game.findChild<QPushButton *>("guideBack");
-    QVERIFY(enter && guide && back);
-    QCOMPARE(enter->text(), QStringLiteral("继续农场"));
-    QTest::mouseClick(guide, Qt::LeftButton);
+    auto *summary = game.findChild<QLabel *>("homeSaveSummary");
+    QVERIFY(enter && load && loadBack && guide && back && summary);
+    QCOMPARE(enter->text(), QStringLiteral("继续游戏"));
+    QVERIFY(!summary->isVisible());
+    QTest::mouseClick(load, Qt::LeftButton);
+    QVERIFY(summary->isVisible() && loadBack->isVisible());
+    QCOMPARE(summary->text(), QStringLiteral("第 1 年 · 秋季第 3 天 · 42 金币"));
+    QTest::mouseClick(loadBack, Qt::LeftButton);
+    QTRY_VERIFY(load->hasFocus());
+    QTest::keyClick(load, Qt::Key_Down);
+    QTRY_VERIFY(guide->hasFocus());
+    QTest::keyClick(guide, Qt::Key_Space);
     QVERIFY(back->isVisible());
     QTest::keyClick(back, Qt::Key_Escape);
     QVERIFY(enter->isVisible());
-    QTest::mouseClick(game.findChild<QPushButton *>("exitGame"), Qt::LeftButton);
-    QVERIFY(!game.isVisible());
+    QTest::keyClick(guide, Qt::Key_Escape);
+    QTRY_VERIFY(!game.isVisible());
     QCOMPARE(readBytes(path()), before);
     QCOMPARE(readBytes(path() + ".bak"), backup);
+}
+
+void GameplayPanelTests::missingSaveAtConfirmationStaysInMenu() {
+    QVERIFY(SaveManager::save(path(), m_fixture));
+    MainWindow game;
+    game.show();
+    auto *load = game.findChild<QPushButton *>("loadFarm");
+    auto *confirm = game.findChild<QPushButton *>("confirmLoad");
+    auto *back = game.findChild<QPushButton *>("loadBack");
+    auto *summary = game.findChild<QLabel *>("homeSaveSummary");
+    QVERIFY(load && confirm && back && summary);
+    QTest::mouseClick(load, Qt::LeftButton);
+    QVERIFY(summary->isVisible() && confirm->isVisible() && confirm->isEnabled());
+    QVERIFY(QFile::remove(path()));
+    QVERIFY(QFile::remove(path() + ".bak"));
+    QTest::mouseClick(confirm, Qt::LeftButton);
+    QTRY_VERIFY(back->isVisible() && !confirm->isEnabled() && !summary->isVisible());
+    QVERIFY(game.close());
+    QVERIFY(!QFileInfo::exists(path()));
+    QVERIFY(!QFileInfo::exists(path() + ".bak"));
 }
 
 void GameplayPanelTests::pauseSaveFailureStaysInFarm() {
@@ -607,7 +871,11 @@ void GameplayPanelTests::migrateVersionTwo() {
 }
 
 void GameplayPanelTests::invalidPlayerPositionRecoversFromBackup() {
-    QVERIFY(SaveManager::save(path(), m_fixture));
+    GameSaveData saved = m_fixture;
+    saved.lastProcessedDay = 28;
+    saved.world.lastCompletedDay = 27;
+    saved.gameMinutes = 28 * 1440 + 8 * 60;
+    QVERIFY(SaveManager::save(path(), saved));
     const QByteArray backup = readBytes(path() + ".bak");
     QJsonObject root = QJsonDocument::fromJson(readBytes(path())).object();
     root["playerPosition"] = QJsonObject{{"x", 1000000}, {"y", 0}};
@@ -617,7 +885,26 @@ void GameplayPanelTests::invalidPlayerPositionRecoversFromBackup() {
     QVERIFY(writeBytes(path(), QJsonDocument(root).toJson()));
 
     MainWindow game;
-    showGame(game);
+    game.show();
+    auto *summary = game.findChild<QLabel *>("homeSaveSummary");
+    auto *notice = game.findChild<QLabel *>("homeNotice");
+    auto *load = game.findChild<QPushButton *>("loadFarm");
+    auto *loadNotice = game.findChild<QLabel *>("loadNotice");
+    auto *confirm = game.findChild<QPushButton *>("confirmLoad");
+    QVERIFY(load && summary && loadNotice && confirm);
+    QVERIFY(notice && notice->isVisible() && notice->text().contains(QStringLiteral("备份")));
+    QTest::mouseClick(load, Qt::LeftButton);
+    QVERIFY(summary->isVisible() && confirm->isEnabled());
+    QVERIFY(loadNotice->isVisible() && loadNotice->text().contains(QStringLiteral("备份")));
+    QCOMPARE(summary->text(), QStringLiteral("第 2 年 · 春季第 1 天 · 43 金币"));
+    QTest::mouseClick(confirm, Qt::LeftButton);
+    auto *map = gameMap(game);
+    QVERIFY(map);
+    auto *money = map->window()->findChild<QLabel *>("gameMoney");
+    auto *date = map->window()->findChild<QLabel *>("gameDate");
+    QVERIFY(money && date);
+    QCOMPARE(money->text(), QStringLiteral("43"));
+    QCOMPARE(date->text(), QStringLiteral("第 2 年 · 春季 1 日"));
     QVERIFY(game.close());
     QCOMPARE(readBytes(path() + ".bak"), backup);
     GameSaveData recovered;
@@ -632,6 +919,22 @@ void GameplayPanelTests::damagedCurrentFilesRemainUntouched() {
     QVERIFY(writeBytes(path(), primary));
     QVERIFY(writeBytes(path() + ".bak", backup));
     MainWindow game;
+    game.show();
+    auto *summary = game.findChild<QLabel *>("homeSaveSummary");
+    auto *notice = game.findChild<QLabel *>("homeNotice");
+    QVERIFY(summary && !summary->isVisible());
+    QVERIFY(notice && notice->isVisible() && notice->text().contains(QStringLiteral("无法恢复")));
+    auto *load = game.findChild<QPushButton *>("loadFarm");
+    auto *confirm = game.findChild<QPushButton *>("confirmLoad");
+    auto *loadNotice = game.findChild<QLabel *>("loadNotice");
+    auto *back = game.findChild<QPushButton *>("loadBack");
+    QVERIFY(load && confirm && loadNotice && back);
+    QTest::mouseClick(load, Qt::LeftButton);
+    QVERIFY(confirm->isVisible() && !confirm->isEnabled() && !summary->isVisible());
+    QVERIFY(loadNotice->isVisible() && loadNotice->text().contains(QStringLiteral("无法恢复")));
+    QTest::mouseClick(confirm, Qt::LeftButton);
+    QVERIFY(back->isVisible());
+    QTest::mouseClick(back, Qt::LeftButton);
     showGame(game);
     QVERIFY(game.close());
     QCOMPARE(readBytes(path()), primary);
@@ -1016,7 +1319,7 @@ void GameplayPanelTests::fullBackpackAtStorage() {
 }
 
 void GameplayPanelTests::newFarmFinancesItsNextCrop() {
-    const QVector<QPoint> field{{22,17}, {23,17}, {24,17}, {22,18}, {23,18}, {24,18}};
+    const QVector<QPoint> field{{11,8}, {12,8}, {13,8}, {11,9}, {12,9}, {13,9}};
     std::unique_ptr<MainWindow> game;
     MapWidget *map = nullptr;
     ItemBar *bar = nullptr;
@@ -1133,6 +1436,8 @@ void GameplayPanelTests::newFarmFinancesItsNextCrop() {
     QVERIFY(SaveManager::load(path(), &state));
     QCOMPARE(state.economy.inventoryCounts.value(static_cast<int>(CropType::Wheat)), 6);
     QCOMPARE(state.world.crops.size(), 0);
+    QVERIFY(walkTo(Qt::Key_S, 13));
+    QVERIFY(walkTo(Qt::Key_D, 24));
     QVERIFY(walkTo(Qt::Key_S, 18));
     // Visit the real chest from the farm, then return through the home screen.
     QVERIFY(walkTo(Qt::Key_D, 30));
@@ -1207,6 +1512,8 @@ void GameplayPanelTests::newFarmFinancesItsNextCrop() {
     QVERIFY(state.world.crops.first().fertilizerBonusPending);
 
     QVERIFY(reopenAt(22 * 60));
+    QVERIFY(walkTo(Qt::Key_S, 13));
+    QVERIFY(walkTo(Qt::Key_D, 24));
     QVERIFY(walkTo(Qt::Key_S, 18));
     QVERIFY(walkTo(Qt::Key_D, 26));
     QVERIFY(walkTo(Qt::Key_W, 8));
@@ -1233,6 +1540,90 @@ void GameplayPanelTests::newFarmFinancesItsNextCrop() {
     QVERIFY(SaveManager::load(path(), &state));
     QCOMPARE(state.economy.coins, 27);
     QCOMPARE(state.economy.fertilizerCount, 0);
+}
+
+void GameplayPanelTests::inspectCropSellWoodAndContinue() {
+    auto farm = m_fixture;
+    farm.playerPosition = stationPosition(m_field);
+    farm.lastProcessedDay = SeasonCalendar::DaysPerSeason + 1;
+    farm.gameMinutes += farm.lastProcessedDay * 1440;
+    farm.world.lastCompletedDay = farm.lastProcessedDay - 1;
+    auto &carrot = farm.world.crops.first();
+    carrot.type = CropType::Carrot;
+    carrot.growthDays = 2;
+    carrot.offSeasonHalfGrowth = true;
+    farm.economy.woodCount = 5;
+    farm.economy.bagSlots[10] = {StackItem::Wood, 2};
+    farm.economy.bagSlots[11] = {StackItem::Wood, 3};
+    farm.economy.storage.woodCount = 7;
+    QString error;
+    QVERIFY2(SaveManager::save(path(), farm, &error), qPrintable(error));
+
+    MainWindow game;
+    game.showFullScreen();
+    showGame(game);
+    QVERIFY(game.isFullScreen());
+    QVERIFY(QTest::qWaitForWindowExposed(&game));
+    auto *map = gameMap(game);
+    QVERIFY(map);
+    auto *player = map->findChild<ImageMovementWidget *>();
+    auto *view = game.findChild<QGraphicsView *>();
+    QVERIFY(player && view);
+    auto *viewport = view->viewport();
+    const QPoint field = viewportPointForTile(view, map, m_field);
+    QVERIFY(viewport->rect().contains(field));
+    // Deliver a movement to the top-level window. Cursor warps alone may not post
+    // a movement while Cocoa is switching to a fullscreen Space.
+    auto *window = game.windowHandle();
+    const QPoint windowPoint = window->mapFromGlobal(viewport->mapToGlobal(field));
+    QTest::mouseMove(window, windowPoint - QPoint(48, 0));
+    QTest::mouseMove(window, windowPoint);
+    QTRY_VERIFY(map->findChild<QLabel *>("fieldCropHint"));
+    auto *hint = map->findChild<QLabel *>("fieldCropHint");
+    QTRY_VERIFY(hint->isVisible());
+    QVERIFY(hint->text().contains(QStringLiteral("胡萝卜")));
+    QVERIFY(hint->text().contains(QStringLiteral("2.5")));
+
+    QVERIFY(player->restorePosition(stationPosition({28, 18})));
+    QTest::keyClick(player, Qt::Key_F);
+    QTRY_VERIFY(panel("marketDialog"));
+    QVERIFY(!hint->isVisible());
+    auto *quantity = panel("marketDialog")->findChild<QSpinBox *>("sellQuantity_wood");
+    auto *sell = panel("marketDialog")->findChild<QPushButton *>("sell_wood");
+    QVERIFY(quantity && sell);
+    quantity->setValue(4);
+    QTest::mouseClick(sell, Qt::LeftButton);
+    QCOMPARE(quantity->maximum(), 1);
+    GameSaveData sold;
+    QVERIFY2(SaveManager::load(path(), &sold, &error), qPrintable(error));
+    QCOMPARE(sold.economy.woodCount, 1);
+    QCOMPARE(sold.economy.storage.woodCount, 7);
+    QCOMPARE(sold.economy.coins, farm.economy.coins + 4);
+    QTest::keyClick(quantity, Qt::Key_Escape);
+    QTRY_VERIFY(!panel("marketDialog") && !map->isInputBlocked());
+
+    QTest::keyClick(view, Qt::Key_Escape);
+    auto *saveHome = game.findChild<QPushButton *>("saveReturnHome");
+    QTRY_VERIFY(saveHome && saveHome->isVisible());
+    QTest::mouseClick(saveHome, Qt::LeftButton);
+    auto *load = game.findChild<QPushButton *>("loadFarm");
+    auto *confirm = game.findChild<QPushButton *>("confirmLoad");
+    QVERIFY(load && load->isVisible() && confirm);
+    QTest::mouseClick(load, Qt::LeftButton);
+    auto *summary = game.findChild<QLabel *>("homeSaveSummary");
+    QTRY_VERIFY(summary && summary->isVisible());
+    QCOMPARE(summary->text(), QStringLiteral("第 1 年 · 夏季第 2 天 · %1 金币").arg(sold.economy.coins));
+    QVERIFY(confirm->isVisible() && confirm->isEnabled());
+    QTest::mouseClick(confirm, Qt::LeftButton);
+    QTRY_VERIFY(!map->isInputBlocked());
+    QTest::keyClick(player, Qt::Key_F);
+    QTRY_VERIFY(panel("marketDialog"));
+    quantity = panel("marketDialog")->findChild<QSpinBox *>("sellQuantity_wood");
+    QVERIFY(quantity);
+    QCOMPARE(quantity->maximum(), 1);
+    QTest::keyClick(quantity, Qt::Key_Escape);
+    QTRY_VERIFY(!panel("marketDialog"));
+    QVERIFY(game.close());
 }
 
 QTEST_MAIN(GameplayPanelTests)

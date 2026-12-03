@@ -97,8 +97,10 @@ inline QString itemDescription(int item) {
     if (item == StackItem::Axe)
         return QStringLiteral("斧头\n靠近树干，挥斧 4 次砍倒树，再挥 2 次清除树桩，两次都能得到木材。"
                               "\n商店强化后，砍树只需 2 斧，清除树桩只需 1 斧。");
-    if(item==StackItem::Wood) return QStringLiteral("木材\n砍树所得的材料，可在背包中移动、拆分或存入储物箱。");
-    if (item == StackItem::Hoe) return QStringLiteral("锄头\n将可耕草地翻成耕地，再种下种子。");
+    if (item == StackItem::Wood)
+        return QStringLiteral("木材\n砍树所得，可存入储物箱或带到收购点按份出售。\n出售单价：%1 金币")
+            .arg(EconomyService::WoodSellPrice);
+    if (item == StackItem::Hoe) return QStringLiteral("锄头\n在指定田区翻土，翻过的土可以播种。");
     if (item == StackItem::Water)
         return QStringLiteral("水壶\n装满可浇 %1 格地。在水井旁按 F 补满。\n商店扩容后可浇 %2 格，升级时会装满水。")
             .arg(EconomyState::waterCapacity(false)).arg(EconomyState::waterCapacity(true));

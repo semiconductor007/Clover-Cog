@@ -15,6 +15,7 @@ MapData testMap() {
     MapData map;
     map.mapWidth = 2;
     map.mapHeight = 1;
+    map.fieldPlots = QRect(0, 0, 1, 1);
     map.cultivatedLayer = {{GameConstants::CultivatedTileGid, 0}};
     return map;
 }

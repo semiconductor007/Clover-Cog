@@ -19,6 +19,8 @@ SOURCES += $$PWD/app/mainwindow.cpp \
     $$PWD/player/rpg.cpp \
     $$PWD/storage/savemanager.cpp \
     $$PWD/ui/farmmenus.cpp \
+    $$PWD/ui/democontrols.cpp \
+    $$PWD/ui/titlepage.cpp \
     $$PWD/ui/inventorydialog.cpp \
     $$PWD/ui/itembar.cpp \
     $$PWD/ui/marketdialog.cpp \
@@ -47,6 +49,8 @@ HEADERS += $$PWD/app/mainwindow.h \
     $$PWD/ui/farmhud.h \
     $$PWD/ui/slotgrid.h \
     $$PWD/ui/farmmenus.h \
+    $$PWD/ui/democontrols.h \
+    $$PWD/ui/titlepage.h \
     $$PWD/ui/farmpanel.h \
     $$PWD/ui/inventorydialog.h \
     $$PWD/ui/itembar.h \

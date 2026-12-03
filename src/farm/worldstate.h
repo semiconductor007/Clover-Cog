@@ -50,6 +50,13 @@ struct SavedTreeState {
     int stage = 0; // 0 standing, 1 stump, 2 cleared
 };
 
+struct CropProgress {
+    CropType type = CropType::None;
+    int growthDays = 0;
+    bool offSeasonHalfGrowth = false;
+    bool wateredToday = false;
+};
+
 struct TreeChopResult {
     bool success = false;
     QPoint anchor;
@@ -86,12 +93,14 @@ public:
     bool commitTreeChop(const TreeChopResult &preview);
     QRect standingTreeBounds(const QPoint &tilePos) const;
     bool isPathTile(const QPoint &tilePos) const;
+    bool isDesignatedField(const QPoint &tilePos) const;
     bool isTileCultivatable(const QPoint &tilePos) const;
     bool cultivate(const QPoint &tilePos);
     bool isPlantable(const QPoint &tilePos) const;
     bool plantSeed(const QPoint &tilePos, CropType cropType, int gameDay);
     bool waterTile(const QPoint &tilePos);
     bool isWatered(const QPoint &tilePos) const;
+    CropProgress cropAt(const QPoint &tilePos) const;
     FertilizeResult fertilize(const QPoint &tilePos);
     bool isFertilized(const QPoint &tilePos) const;
     bool hasPendingFertilizerBonus(const QPoint &tilePos) const;
@@ -100,6 +109,9 @@ public:
     DayAdvanceResult advanceDay(int completedDay,
                                 std::function<int()> randomPercent = {});
     DayAdvanceResult advanceThroughDay(int completedDay);
+    QPoint prepareDemoCrops(int gameDay);
+    int setDemoCropStage(int stage);
+    void shiftDemoCropDates(int days);
     int cropGidAt(const QPoint &tilePos) const;
     int treeGidAt(const QPoint &tilePos) const;
     WorldStateSnapshot snapshot() const;
@@ -122,6 +134,8 @@ private:
         int health = 0;
     };
 
+    void placeSeed(const QPoint &tile, CropType type, int gameDay);
+
     struct CropState {
         CropType type = CropType::None;
         int plantedDay = 0;
@@ -133,6 +147,7 @@ private:
 
     int m_mapWidth = 0;
     int m_mapHeight = 0;
+    QRegion m_fieldPlots;
     QVector<QVector<int>> m_pathLayer;
     QVector<QVector<int>> m_cultivatableLayer;
     QVector<QVector<int>> m_cultivatedLayer;

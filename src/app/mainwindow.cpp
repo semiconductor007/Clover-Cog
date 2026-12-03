@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "ui/democontrols.h"
 #include "ui/farmhud.h"
 #include "ui/farmmenus.h"
 #include "core/gameconstants.h"
@@ -24,6 +25,7 @@
 #include <QSoundEffect>
 #include <QShortcut>
 #include <QTimer>
+#include <QVBoxLayout>
 #include <QUrl>
 #include <QWheelEvent>
 #include <QToolTip>
@@ -48,8 +50,9 @@ constexpr QRect stationReach(const QRect &footprint) {
 
 }
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(QWidget *parent, Mode mode)
     : QMainWindow(parent)
+    , m_mode(mode)
     , m_gameClock(GameConstants::RealMillisecondsPerGameMinute)
     , m_economy(GameConstants::InitialInventoryCapacity)
     , m_gameCanvas(new QWidget)
@@ -59,7 +62,7 @@ MainWindow::MainWindow(QWidget *parent)
     , customCursor(QPixmap(":/ui/sprout/Catpaw Mouse icon.png"), 8, 8)
     , clickCursor(QPixmap(":/ui/sprout/Catpaw holding Mouse icon.png"), 8, 8)
 {
-    setWindowTitle(QStringLiteral("四季农场"));
+    setWindowTitle(mode == Mode::Demo ? QStringLiteral("四季农场 · 演示农场") : QStringLiteral("四季农场"));
     setWindowFlag(Qt::FramelessWindowHint);
     auto *fullscreen = new QShortcut(QKeySequence(Qt::Key_F11), this);
     fullscreen->setAutoRepeat(false);
@@ -68,8 +71,10 @@ MainWindow::MainWindow(QWidget *parent)
         QTimer::singleShot(0, this, &MainWindow::updateGameScale);
     });
     setCursor(customCursor);
-    qApp->setStyleSheet(qApp->styleSheet() + QStringLiteral(
-        "QToolTip { background-color: #f3dfb8; color: #563b2b; border: 2px solid #a37754; padding: 9px; font-size: 13px; }"));
+    const QString tooltipStyle = QStringLiteral(
+        "QToolTip { background-color: #f3dfb8; color: #563b2b; border: 2px solid #a37754; padding: 9px; font-size: 13px; }");
+    if (!qApp->styleSheet().contains(tooltipStyle))
+        qApp->setStyleSheet(qApp->styleSheet() + tooltipStyle);
 
 
     m_gameCanvas->setFixedSize(CanvasWidth, CanvasHeight);
@@ -283,24 +288,87 @@ MainWindow::MainWindow(QWidget *parent)
 
     character->installEventFilter(this);
     m_gameScene->addWidget(m_gameCanvas)->setCacheMode(QGraphicsItem::NoCache);
-    m_menus = new FarmMenus(mapWidget->grab(), m_pages);
+    m_menus = new FarmMenus(m_pages, mode == Mode::Demo);
     m_pages->addWidget(m_menus);
     connect(m_menus, &FarmMenus::enterRequested, this, &MainWindow::enterFarm);
+    connect(m_menus, &FarmMenus::inspectSaveRequested, this, &MainWindow::refreshSaveInfo);
     connect(m_menus, &FarmMenus::resumeRequested, this, &MainWindow::resumeFarm);
+    connect(m_menus, &FarmMenus::demoRequested, this, &MainWindow::openDemoWindow);
     connect(m_menus, &FarmMenus::saveAndLeaveRequested, this, [this] {
         if (m_page != Page::Pause) return;
+        if (m_mode == Mode::Demo) {
+            close();
+            return;
+        }
         if (saveGame(false)) showHome();
         else m_menus->showPause(m_saveEnabled
             ? QStringLiteral("未能保存，农场仍暂停。请检查存档目录的空间和写入权限。")
             : QStringLiteral("未能保存：原档及备份无法恢复，已保留文件。可继续体验或关闭窗口。"));
     });
     connect(m_menus, &FarmMenus::exitRequested, this, &QWidget::close);
-    showHome();
+    if (mode == Mode::Demo) startDemoFarm();
+    else showHome();
     const QSize available = screen()->availableGeometry().size();
     const bool fitsDouble = available.width() >= CanvasWidth * 2 &&
                             available.height() >= CanvasHeight * 2 + 36;
     resize(m_gameCanvas->size() * (fitsDouble ? 2 : 1));
     updateGameScale();
+}
+
+void MainWindow::openDemoWindow() {
+    if (m_mode != Mode::Play || m_page != Page::Pause) return;
+    if (!m_demoWindow) {
+        m_demoWindow = new MainWindow(nullptr, Mode::Demo);
+        m_demoWindow->setAttribute(Qt::WA_DeleteOnClose);
+        m_demoWindow->setScreen(screen());
+        m_demoWindow->setGeometry(screen()->availableGeometry());
+        connect(this, &QObject::destroyed, m_demoWindow, &QWidget::close);
+    }
+    m_demoWindow->showFullScreen();
+    m_demoWindow->raise();
+    m_demoWindow->activateWindow();
+}
+
+void MainWindow::startDemoFarm() {
+    m_saveEnabled = false;
+    m_demoControls = new DemoControls(m_gameView->viewport());
+    auto *layout = new QVBoxLayout(m_gameView->viewport());
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->addWidget(m_demoControls, 0, Qt::AlignRight | Qt::AlignVCenter);
+    connect(m_demoControls, &DemoControls::hourRequested, this, [this](int hour) {
+        setDemoTime(currentGameDay(), hour, 0);
+    });
+    connect(m_demoControls, &DemoControls::seasonRequested, this, [this](int index) {
+        constexpr int count = SeasonCalendar::SeasonsPerYear;
+        if (index < 0 || index >= count) return;
+        const int current = static_cast<int>(SeasonCalendar::dateForDay(currentGameDay()).season);
+        const int days = ((index - current + count) % count) * SeasonCalendar::DaysPerSeason;
+        if (currentGameDay() < std::numeric_limits<int>::max() - days)
+            setDemoTime(currentGameDay() + days, currentGameHour(), currentGameMinute());
+    });
+    connect(m_demoControls, &DemoControls::stageRequested, this, [this](int stage) {
+        if (!m_demoControls->isEnabled()) return;
+        const int count = mapWidget->setDemoCropStage(stage);
+        if (count > 0) showStatus(QStringLiteral("已切换 %1 株作物的生长阶段").arg(count));
+    });
+    const QPoint tile = mapWidget->prepareDemoCrops();
+    if (tile.x() >= 0) {
+        const QPoint center(tile.x() * mapWidget->tileWidth() + mapWidget->tileWidth() / 2,
+                            tile.y() * mapWidget->tileHeight() + mapWidget->tileHeight() / 2);
+        character->restorePosition(center - QPoint(character->width() / 2, character->height() / 2));
+    }
+    enterFarm(false);
+}
+
+void MainWindow::setDemoTime(int day, int hour, int minute) {
+    if (!m_demoControls || !m_demoControls->isEnabled() || day < currentGameDay() ||
+        hour < 0 || hour > 23 || minute < 0 || minute > 59) return;
+    // A presentation jump keeps the planted crops and today's watering intact.
+    mapWidget->shiftDemoCropDates(day - currentGameDay());
+    m_committedMinutes = (qint64(day) * 24 + hour) * 60 + minute;
+    m_lastProcessedDay = day;
+    m_gameClock.setElapsedGameMinutes(m_committedMinutes);
+    presentTime();
 }
 
 void MainWindow::showHome() {
@@ -310,6 +378,11 @@ void MainWindow::showHome() {
     refreshGameplayInput();
     m_music->stop();
     m_pages->setCurrentWidget(m_menus);
+    refreshSaveInfo();
+    m_menus->showHome();
+}
+
+void MainWindow::refreshSaveInfo() {
     const QString source = SaveManager::preferredSavePath();
     GameSaveData preview;
     QString used;
@@ -320,16 +393,26 @@ void MainWindow::showHome() {
     else if (!canContinue && !source.isEmpty())
         notice = source == SaveManager::defaultSavePath()
             ? QStringLiteral("存档和备份无法恢复。可进入农场体验，本次无法保存。")
-            : QStringLiteral("旧存档已保留，开始种田将使用新档。");
-    m_menus->showHome(canContinue, notice);
+            : QStringLiteral("旧存档已保留，选择「继续游戏」将使用新档。");
+    QString summary;
+    if (canContinue) {
+        const SeasonDate date = SeasonCalendar::dateForMinutes(preview.gameMinutes);
+        summary = QStringLiteral("第 %1 年 · %2第 %3 天 · %4 金币")
+                      .arg(date.year).arg(SeasonCalendar::seasonName(date.season))
+                      .arg(date.dayOfSeason).arg(preview.economy.coins);
+    }
+    m_menus->setSaveInfo(summary, notice);
 }
 
-void MainWindow::enterFarm() {
+void MainWindow::enterFarm(bool requireExistingSave) {
     if (m_page != Page::Home) return;
+    if (m_mode == Mode::Demo) {
+        m_gameClock.setElapsedGameMinutes(m_committedMinutes);
+    } else if (!loadGame(requireExistingSave)) {
+        refreshSaveInfo();
+        return;
+    }
     m_page = Page::Farm;
-    m_saveEnabled = true;
-    m_gameClock.setElapsedGameMinutes(m_committedMinutes);
-    loadGame();
     m_economy.ensureAxe();
     updateHud();
     m_pages->setCurrentWidget(m_gameView);
@@ -464,6 +547,8 @@ void MainWindow::presentTime() {
     }
     m_hud->setTime(currentGameHour(), currentGameMinute());
     m_daylight->setGameMinutes(m_committedMinutes);
+    if (m_demoControls)
+        m_demoControls->setEnvironment(currentGameHour(), static_cast<int>(SeasonCalendar::dateForDay(day).season));
 }
 
 void MainWindow::sleepUntilMorning() {
@@ -614,6 +699,8 @@ void MainWindow::updateGameScale() {
         return;
     }
 
+    // The last map-local pointer position belongs to the previous viewport transform.
+    mapWidget->clearCropHint();
     // Expand the visible world to the screen aspect, rather than stretching the
     // original 4:3 scene or leaving large side bars on widescreen displays.
     const int logicalWidth = isFullScreen()
@@ -764,6 +851,11 @@ void MainWindow::openMarket() {
         showSale(m_economy.sellCrop(crop, quantity, character->currentTilePosition(), stationReach(MarketCounter)),
                  CropCatalog::definition(crop).localizedName);
     });
+    connect(dialog, &MarketDialog::woodSaleRequested, this, [this, dialog, showSale](int quantity) {
+        if (!acceptPanelCommand(dialog)) return;
+        showSale(m_economy.sellWood(quantity, character->currentTilePosition(), stationReach(MarketCounter)),
+                 QStringLiteral("木材"));
+    });
     connect(dialog, &MarketDialog::saleRequested, this, [this, dialog, showSale] {
         if (!acceptPanelCommand(dialog)) return;
         showSale(m_economy.sellAll(character->currentTilePosition(), stationReach(MarketCounter)), QStringLiteral("农产品"));
@@ -854,7 +946,9 @@ void MainWindow::showFarmPanel(QDialog *dialog) {
     });
     refreshOpenPanel();
     refreshGameplayInput();
-    dialog->open();
+    // QDialog::open() replaces the custom window flags with a native sheet on macOS.
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->show();
 }
 
 bool MainWindow::acceptPanelCommand(QDialog *panel) {
@@ -904,6 +998,10 @@ void MainWindow::refreshGameplayInput() {
     character->setInputBlocked(blocked);
     mapWidget->setInputBlocked(blocked);
     itemBar->setEnabled(!blocked);
+    if (m_demoControls) {
+        m_demoControls->setEnabled(!blocked);
+        m_demoControls->setVisible(!blocked);
+    }
     if (m_panelOpen) {
         m_panelOpen->setEnabled(!m_transitionActive && !m_closePrompt);
     }
@@ -937,7 +1035,8 @@ void MainWindow::finishWakeSave() {
         QStringLiteral("恢复的空耕地：%1 格").arg(morning.result.soilRecovered)};
     const bool saved = m_wakeSaveState == WakeSaveState::Saved;
     QString saveStatus = QStringLiteral("只读农场，进度未保存");
-    if (failed) saveStatus = QStringLiteral("保存失败，进度未保存");
+    if (m_mode == Mode::Demo) saveStatus = QStringLiteral("演示农场，进度仅在本次演示有效");
+    else if (failed) saveStatus = QStringLiteral("保存失败，进度未保存");
     else if (saved) saveStatus = QStringLiteral("进度已保存");
     m_wakeSummary->present(morning.passedOut ? QStringLiteral("凌晨昏倒，在床边醒来")
                                             : QStringLiteral("新的一天"),
@@ -1023,6 +1122,7 @@ bool MainWindow::saveGame(bool showError) {
 }
 
 bool MainWindow::writeGameSave(bool showError) {
+    if (m_mode == Mode::Demo) return true;
     if (!m_saveEnabled) {
         return false;
     }
@@ -1060,25 +1160,27 @@ bool MainWindow::readFarmSave(const QString &source, GameSaveData *data, QString
     return false;
 }
 
-void MainWindow::loadGame() {
+bool MainWindow::loadGame(bool requireExistingSave) {
     const QString source = SaveManager::preferredSavePath();
-    if (source.isEmpty()) {
-        showStatus(QStringLiteral("WASD 移动，滚轮选工具。E / Tab 背包，F 互动，Esc 暂停。"));
-        return;
-    }
     GameSaveData data;
     QString path;
     if (readFarmSave(source, &data, &path) && restoreGame(data)) {
+        m_saveEnabled = true;
         showStatus(path == source ? QStringLiteral("已读取农场存档")
                                   : QStringLiteral("已从备份恢复农场"));
-        return;
+        return true;
     }
-    if (source == SaveManager::defaultSavePath()) {
-        m_saveEnabled = false;
+    if (requireExistingSave) return false;
+    m_gameClock.setElapsedGameMinutes(m_committedMinutes);
+    m_saveEnabled = source != SaveManager::defaultSavePath();
+    if (source.isEmpty()) {
+        showStatus(QStringLiteral("WASD 移动，滚轮选工具。E / Tab 背包，F 互动，Esc 暂停。"));
+    } else if (!m_saveEnabled) {
         showStatus(QStringLiteral("农场存档无法恢复，已保留文件并暂停保存"));
     } else {
         showStatus(QStringLiteral("已保留旧存档，新农场将另行保存"));
     }
+    return true;
 }
 
 bool MainWindow::isCompatibleSave(const GameSaveData &data) const {

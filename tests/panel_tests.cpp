@@ -68,7 +68,7 @@ void PanelTests::itemHoverDescriptions() {
     QVERIFY(potato.contains(QStringLiteral("非适季每浇水 2 天")));
     QVERIFY(!FarmIcons::itemDescription(seed).contains(QStringLiteral("非适季")));
     QVERIFY(FarmIcons::itemDescription(StackItem::Water).contains(QStringLiteral("水井旁按 F")));
-    QVERIFY(FarmIcons::itemDescription(StackItem::Hoe).contains(QStringLiteral("可耕草地")));
+    QVERIFY(FarmIcons::itemDescription(StackItem::Hoe).contains(QStringLiteral("指定田区")));
     QVERIFY(FarmIcons::itemDescription(StackItem::Fertilizer).contains(QStringLiteral("限用一次")));
     QVERIFY(FarmIcons::itemDescription(StackItem::harvest(CropType::Potato)).contains(QStringLiteral("出售单价：3")));
     QCOMPARE(economy.state().bagSlots,before.bagSlots);
@@ -250,6 +250,7 @@ void PanelTests::marketQuoteAndSale() {
     EconomyService economy;
     for (CropType crop : CropCatalog::cropTypes())
         QVERIFY(economy.collectHarvest(crop, CropCatalog::definition(crop).harvestYield));
+    QVERIFY(economy.collectWoodWithAction(5, [] { return true; }));
     MarketDialog market;
     market.setState(economy);
     auto *total = market.findChild<QLabel *>("saleTotal");
@@ -297,6 +298,32 @@ void PanelTests::marketQuoteAndSale() {
     QVERIFY(!sell->isEnabled());
     QVERIFY(total->text().contains(QStringLiteral("合计 0 金币")));
     QCOMPARE(market.findChild<QLabel *>("panelMessage")->text(), QStringLiteral("出售成功"));
+    auto *wood = market.findChild<QSpinBox *>("sellQuantity_wood");
+    auto *sellWood = market.findChild<QPushButton *>("sell_wood");
+    auto *heldWood = market.findChild<QLabel *>("quantity_wood");
+    QVERIFY(wood && sellWood && heldWood && sellWood->isEnabled());
+    QCOMPARE(heldWood->text(), QStringLiteral("5"));
+    QCOMPARE(wood->minimum(), 1);
+    QCOMPARE(wood->maximum(), 5);
+    QSignalSpy woodSold(&market, &MarketDialog::woodSaleRequested);
+    connect(&market, &MarketDialog::woodSaleRequested, &market, [&](int count) {
+        QVERIFY(economy.sellWood(count, {1, 1}, {1, 1, 1, 1}).success);
+        market.setState(economy);
+    });
+    wood->setValue(4);
+    QCOMPARE(sellWood->text(), QStringLiteral("卖出 · %1 金币").arg(4 * EconomyService::WoodSellPrice));
+    QTest::mouseClick(sellWood, Qt::LeftButton);
+    QCOMPARE(woodSold.first().at(0).toInt(), 4);
+    QCOMPARE(wood->maximum(), 1);
+    QCOMPARE(heldWood->text(), QStringLiteral("1"));
+    QTest::mouseClick(sellWood, Qt::LeftButton);
+    QCOMPARE(woodSold.count(), 2);
+    QCOMPARE(woodSold.last().at(0).toInt(), 1);
+    QCOMPARE(economy.coins(), 28 + 5 * EconomyService::WoodSellPrice);
+    QCOMPARE(wood->value(), 0);
+    QVERIFY(!sellWood->isEnabled() && !wood->isEnabled());
+    QCOMPARE(singleSale.count(), 1);
+    QCOMPARE(sold.count(), 1);
     QTest::keyClick(close, Qt::Key_Escape);
     QVERIFY(!market.isVisible());
     market.show();

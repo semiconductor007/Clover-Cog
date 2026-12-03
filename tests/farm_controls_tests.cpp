@@ -5,6 +5,7 @@
 
 #include <QGraphicsProxyWidget>
 #include <QGraphicsView>
+#include <QLabel>
 #include <QPainter>
 #include <QDir>
 #include <QFontDatabase>
@@ -20,7 +21,7 @@ class FarmControlsTests : public QObject {
     MapWidget *map = nullptr;
     ImageMovementWidget *player = nullptr;
     ItemBar *bar = nullptr;
-    const QPoint plot{24, 12}; // grass next to the starting position in map6
+    const QPoint plot{53, 14}; // Inside the western bed of the east fields.
 
     void standAt(QPoint tile) {
         player->setInitialPosition(QPoint(tile.x() * map->tileWidth() + map->tileWidth() / 2 - player->width() / 2,
@@ -60,7 +61,7 @@ private slots:
         map->setGeometry(canvas->rect());
         QVERIFY(map->loadMap(QStringLiteral(":/map/map6.tmj")));
         player = new ImageMovementWidget(map, map);
-        standAt(QPoint(25, 13));
+        standAt(plot);
         bar = new ItemBar(map);
         bar->resize(bar->sizeHint());
         bar->move((map->width() - bar->width()) / 2, map->height() - bar->height() - 8);
@@ -98,6 +99,51 @@ private slots:
         QTRY_VERIFY(!QToolTip::isVisible());
         QCOMPARE(bar->selectedSlot(),0);
         QCOMPARE(economy.seedCount(CropType::Wheat),6);
+    }
+
+    void fieldHoverTracksCropUnderScaledPointer() {
+        auto *hint = map->findChild<QLabel *>("fieldCropHint");
+        QVERIFY(hint);
+        QVERIFY(map->cultivateTile(plot));
+        QVERIFY(map->plantSeed(plot, CropType::Carrot));
+        auto beforeSummer = map->worldSnapshot();
+        beforeSummer.crops.first().growthDays = 2;
+        beforeSummer.lastCompletedDay = 6;
+        QVERIFY(map->restoreWorld(beforeSummer));
+        const QPoint screen = view.mapFromScene(tileCenter(plot));
+        QTest::mouseMove(view.viewport(), screen + QPoint(48, 0));
+        QTest::mouseMove(view.viewport(), screen);
+        QTRY_VERIFY(hint->isVisible());
+        QCOMPARE(hint->text(), QStringLiteral("胡萝卜 · 生长 2 / 4 天 · 今天未浇水"));
+
+        bar->selectTool(ToolType::WateringCan);
+        click(tileCenter(plot));
+        QVERIFY(hint->text().contains(QStringLiteral("今天已浇水")));
+        map->advanceDay(7);
+        QCOMPARE(hint->text(), QStringLiteral("胡萝卜 · 生长 2.5 / 4 天 · 今天未浇水"));
+        map->advanceThroughDay(8);
+        QVERIFY(hint->text().contains(QStringLiteral("2.5 / 4")));
+
+        const QPoint center(map->offsetX() + map->width() / 2, map->offsetY() + map->height() / 2);
+        map->setViewportCenter(center.x() + map->tileWidth(), center.y());
+        QVERIFY(!hint->isVisible());
+        map->setViewportCenter(center.x(), center.y());
+        QVERIFY(hint->isVisible());
+        map->setInputBlocked(true);
+        QVERIFY(!hint->isVisible());
+        map->setInputBlocked(false);
+
+        view.scale(1.2, 1.2);
+        QTest::mouseMove(view.viewport(), view.mapFromScene(tileCenter(plot)));
+        QTRY_VERIFY(hint->isVisible());
+        auto ripe = map->worldSnapshot();
+        ripe.crops.first().growthDays = 4;
+        ripe.crops.first().offSeasonHalfGrowth = false;
+        QVERIFY(map->restoreWorld(ripe));
+        QCOMPARE(hint->text(), QStringLiteral("胡萝卜 · 已成熟，可空手收获"));
+        bar->selectTool(ToolType::EmptyHand);
+        click(tileCenter(plot));
+        QVERIFY(!hint->isVisible());
     }
 
     void axeChopsWholeTreeWithExistingSprites() {
@@ -430,7 +476,7 @@ private slots:
             {1,2,12,13},{12,13,12,13},{1,1,12,12},{12,12,12,12}};
         for (int q=0; q<4; ++q) {
             QPixmap reference(1,1); reference.fill(QColor(10+expected[mask][q]*3,40,60));
-            if (wet) { QPainter tint(&reference); tint.fillRect(reference.rect(), QColor(64,92,112,105)); }
+            if (wet) { QPainter tint(&reference); tint.fillRect(reference.rect(), QColor(47,32,39,112)); }
             QCOMPARE(output.toImage().pixelColor((q%2)*8+4,(q/2)*8+4),reference.toImage().pixelColor(0,0));
         }
         QCOMPARE(world.snapshot().cultivatedLayer, state.cultivatedLayer);
@@ -493,6 +539,34 @@ private slots:
         QVERIFY(dry.toImage() != wet.toImage());
     }
 
+    void designatedFieldsStartUntilledAndHaveBoundaries() {
+        MapData data;
+        QString error;
+        QVERIFY2(MapLoader::load(QStringLiteral(":/map/map6.tmj"), &data, &error), qPrintable(error));
+        WorldState world;
+        world.initialize(data);
+        const QVector<QRect> beds{{3,6,5,7}, {10,6,5,7}, {51,12,6,4}, {59,12,6,4}, {51,21,6,4}};
+        int fieldTiles = 0;
+        for (int y = 0; y < data.mapHeight; ++y) {
+            for (int x = 0; x < data.mapWidth; ++x) {
+                const QPoint tile(x, y);
+                bool inside = false;
+                for (const auto &bed : beds) inside |= bed.contains(tile);
+                QCOMPARE(world.isDesignatedField(tile), inside);
+                QCOMPARE(world.isTileCultivatable(tile), inside);
+                QVERIFY(!world.isPlantable(tile));
+                if (inside) ++fieldTiles;
+            }
+        }
+        QCOMPARE(fieldTiles, 142);
+        const QPoint boundary(7, 9), pathBetweenBeds(8, 9);
+        QVERIFY(!world.plantSeed(boundary, CropType::Wheat, 0));
+        QVERIFY(world.cultivate(boundary));
+        QVERIFY(world.plantSeed(boundary, CropType::Wheat, 0));
+        QVERIFY(!world.cultivate(pathBetweenBeds));
+        QVERIFY(!world.plantSeed(pathBetweenBeds, CropType::Wheat, 0));
+    }
+
     void hoeExplainsItsTarget() {
         bar->selectTool(ToolType::Hoe);
         QSignalSpy feedback(map, &MapWidget::farmingFeedback);
@@ -503,10 +577,7 @@ private slots:
         QVERIFY(map->isPlantable(plot));
         QCOMPARE(changes.count(), 1);
 
-        const QPoint readyField(11, 8);
-        standAt(readyField);
-        QVERIFY(map->isPlantable(readyField));
-        click(tileCenter(readyField));
+        click(tileCenter(plot));
         QCOMPARE(feedback.count(), 1);
         QCOMPARE(feedback.takeFirst().first().toString(), QStringLiteral("这里可以直接播种"));
 
@@ -514,7 +585,7 @@ private slots:
         standAt(QPoint(25, 13));
         click(tileCenter(road));
         QCOMPARE(feedback.count(), 1);
-        QCOMPARE(feedback.takeFirst().first().toString(), QStringLiteral("道路不能耕种，请选草地"));
+        QCOMPARE(feedback.takeFirst().first().toString(), QStringLiteral("道路不能耕种，请到指定田区"));
         QVERIFY(!map->isPlantable(road));
         QCOMPARE(changes.count(), 1);
 
@@ -524,14 +595,16 @@ private slots:
         map->setStorageArea(QRect(besideChest, QSize(1, 1)));
         click(tileCenter(besideChest));
         QCOMPARE(feedback.count(), 1);
-        QCOMPARE(feedback.takeFirst().first().toString(), QStringLiteral("互动区域不能耕种，请选草地"));
+        QCOMPARE(feedback.takeFirst().first().toString(), QStringLiteral("互动区域不能耕种，请到指定田区"));
         QVERIFY(!map->isPlantable(besideChest));
         // A reserved interaction area also takes precedence over otherwise usable field soil.
         map->setStorageArea(QRect(plot, QSize(1, 1)));
         QVERIFY(!map->plantSeed(plot, CropType::Wheat));
+        QCOMPARE(feedback.count(), 1);
+        QCOMPARE(feedback.takeFirst().first().toString(), QStringLiteral("请到指定田区播种"));
         QVERIFY(!map->waterTile(plot));
         map->setStorageArea({});
-        standAt(QPoint(25, 13));
+        standAt(plot);
         QVERIFY(map->plantSeed(plot, CropType::Wheat));
         click(tileCenter(plot));
         QCOMPARE(feedback.count(), 1);
@@ -614,7 +687,7 @@ private slots:
             QCOMPARE(crops.size(), 1);
             QCOMPARE(crops.first().type, crop);
             QCOMPARE(crops.first().tilePos, plot);
-            const QPoint nextPlot(24, 16);
+            const QPoint nextPlot = plot + QPoint(1, 0);
             standAt(nextPlot);
             QVERIFY(map->cultivateTile(nextPlot));
             QSignalSpy blocked(map, &MapWidget::plantingBlocked);

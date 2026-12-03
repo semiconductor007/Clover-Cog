@@ -1,7 +1,7 @@
 #include "farmmenus.h"
+#include "titlepage.h"
 
 #include <QFrame>
-#include <QGridLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
@@ -13,6 +13,7 @@ namespace {
 QPushButton *button(const QString &label, const QString &name, bool primary = false) {
     auto *result = new QPushButton(label);
     result->setObjectName(name);
+    result->setAutoDefault(true);
     result->setProperty("primary", primary);
     result->setCursor(Qt::PointingHandCursor);
     result->setMinimumHeight(34);
@@ -57,31 +58,11 @@ QWidget *sample(const QString &title, const QString &file, const QRect &cell, bo
     return sample;
 }
 
-class Landscape : public QWidget {
-public:
-    explicit Landscape(const QPixmap &farm) : m_farm(farm) {
-        setMinimumHeight(70);
-        setMaximumHeight(245);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    }
-    QSize sizeHint() const override { return {540, 205}; }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter painter(this);
-        const auto target = rect().adjusted(2, 2, -2, -2);
-        const QSize source = target.size().scaled(m_farm.size(), Qt::KeepAspectRatio);
-        QRect crop(QPoint(), source);
-        crop.moveCenter(m_farm.rect().center());
-        painter.fillRect(rect(), QColor("#765b3e"));
-        painter.drawPixmap(target, m_farm, crop);
-    }
-private:
-    QPixmap m_farm;
-};
 }
 
-FarmMenus::FarmMenus(const QPixmap &farm, QWidget *parent)
-    : QStackedWidget(parent), m_home(new QWidget), m_pause(new QWidget), m_guide(new QWidget) {
+FarmMenus::FarmMenus(QWidget *parent, bool demo)
+    : QStackedWidget(parent), m_home(new TitlePage), m_load(new QWidget),
+      m_pause(new QWidget), m_guide(new QWidget) {
     setObjectName("farmMenus");
     setStyleSheet(QStringLiteral(
         "QStackedWidget#farmMenus { background: #304b3d; }"
@@ -110,23 +91,30 @@ FarmMenus::FarmMenus(const QPixmap &farm, QWidget *parent)
         return layout;
     };
 
-    auto *home = card(m_home, "homePage");
-    home->parentWidget()->setMaximumHeight(360);
-    home->addWidget(heading(QStringLiteral("四季农场")));
-    home->addWidget(new Landscape(farm));
-    m_homeNotice = noticeLabel("homeNotice");
-    home->addWidget(m_homeNotice);
-    m_enter = button(QStringLiteral("开始种田"), "enterFarm", true);
-    m_homeGuide = button(QStringLiteral("玩法说明"), "homeGuide");
-    auto *exit = button(QStringLiteral("退出"), "exitGame");
-    auto *homeButtons = new QHBoxLayout;
-    homeButtons->addWidget(m_enter, 2);
-    homeButtons->addWidget(m_homeGuide, 1);
-    homeButtons->addWidget(exit);
-    home->addLayout(homeButtons);
-    connect(m_enter, &QPushButton::clicked, this, &FarmMenus::enterRequested);
-    connect(m_homeGuide, &QPushButton::clicked, this, &FarmMenus::showGuide);
-    connect(exit, &QPushButton::clicked, this, &FarmMenus::exitRequested);
+    addWidget(m_home);
+    connect(m_home->continueButton(), &QPushButton::clicked, this, [this] { emit enterRequested(false); });
+    connect(m_home->guideButton(), &QPushButton::clicked, this, &FarmMenus::showGuide);
+    connect(m_home->loadButton(), &QPushButton::clicked, this, [this] {
+        emit inspectSaveRequested();
+        setCurrentWidget(m_load);
+        (m_confirmLoad->isEnabled() ? m_confirmLoad : m_loadBack)->setFocus();
+    });
+
+    auto *load = card(m_load, "loadPage");
+    load->parentWidget()->setMaximumWidth(460);
+    load->addWidget(heading(QStringLiteral("读取存档")));
+    m_homeSaveSummary = new QLabel;
+    m_homeSaveSummary->setObjectName("homeSaveSummary");
+    m_homeSaveSummary->setWordWrap(true);
+    load->addWidget(m_homeSaveSummary);
+    m_loadNotice = noticeLabel("loadNotice");
+    load->addWidget(m_loadNotice);
+    m_confirmLoad = button(QStringLiteral("载入农场"), "confirmLoad", true);
+    m_loadBack = button(QStringLiteral("返回"), "loadBack");
+    load->addWidget(m_confirmLoad);
+    load->addWidget(m_loadBack);
+    connect(m_confirmLoad, &QPushButton::clicked, this, [this] { emit enterRequested(true); });
+    connect(m_loadBack, &QPushButton::clicked, this, &FarmMenus::leaveLoad);
 
     auto *pause = card(m_pause, "pausePage");
     pause->parentWidget()->setMaximumWidth(410);
@@ -135,9 +123,14 @@ FarmMenus::FarmMenus(const QPixmap &farm, QWidget *parent)
     pause->addWidget(m_pauseNotice);
     m_resume = button(QStringLiteral("继续游戏"), "resumeFarm", true);
     m_pauseGuide = button(QStringLiteral("玩法说明"), "pauseGuide");
-    auto *leave = button(QStringLiteral("保存并返回首页"), "saveReturnHome");
+    auto *leave = button(demo ? QStringLiteral("结束演示") : QStringLiteral("保存并返回首页"), "saveReturnHome");
     pause->addWidget(m_resume);
     pause->addWidget(m_pauseGuide);
+    if (!demo) {
+        auto *launch = button(QStringLiteral("打开演示农场"), "launchDemoFarm");
+        pause->addWidget(launch);
+        connect(launch, &QPushButton::clicked, this, &FarmMenus::demoRequested);
+    }
     pause->addWidget(leave);
     connect(m_resume, &QPushButton::clicked, this, &FarmMenus::resumeRequested);
     connect(m_pauseGuide, &QPushButton::clicked, this, &FarmMenus::showGuide);
@@ -154,7 +147,7 @@ FarmMenus::FarmMenus(const QPixmap &farm, QWidget *parent)
     auto *body = new QVBoxLayout(content);
     body->setContentsMargins(0, 0, 4, 0);
     auto *samples = new QHBoxLayout;
-    samples->addWidget(sample(QStringLiteral("草地可翻"), ":/tilesets/sprout/Grass.png", {0,0,48,48}));
+    samples->addWidget(sample(QStringLiteral("普通草地"), ":/tilesets/sprout/Grass.png", {0,0,48,48}));
     samples->addWidget(sample(QStringLiteral("耕地可种"), ":/tilesets/sprout/Tilled_Dirt_Wide_v2.png", {0,0,48,48}, true));
     samples->addWidget(sample(QStringLiteral("石路通行"), ":/tilesets/sprout/Stone_Ground_Tiles.png", {0,0,48,48}, true));
     body->addLayout(samples);
@@ -165,11 +158,11 @@ FarmMenus::FarmMenus(const QPixmap &farm, QWidget *parent)
     tools->addWidget(sample(QStringLiteral("水壶浇地"), icons, {0,0,16,16}));
     body->addLayout(tools);
     auto *route = new QLabel(QStringLiteral(
-        "选锄头点草地，或在现成的田里种下当季种子。鼠标停在种子上可查看成熟周期和播种季节。\n\n"
-        "适季每浇水 1 天计 1 个生长日。换季后植株保留，非适季每浇水 2 天计 1 个生长日。每株可施肥一次，下次满 1 个生长日时额外成长 1 天。\n\n"
+        "西侧两块、东侧三块是指定田区。靠近田区，选锄头左键翻土，再换当季种子播种。浇水后土色会变深。鼠标停在种子上可查看成熟周期和播种季节。\n\n"
+        "鼠标移到田里的一株作物上，可以查看生长进度和今天是否浇过水。换季时植株保留。适季浇水 1 天长 1 天，非适季浇水 2 天长 1 天。每株可施肥一次，下次满 1 个生长日时额外成长 1 天。\n\n"
         "水壶初始装满 12 份水，每成功浇一格消耗 1 份。到家门东边或东田的水井旁按 F 补满，空手或持任意工具都可以。商店可花 12 金币扩容到 24 份并补满。\n\n"
         "选斧头靠近树干，左键砍 4 下可伐倒树，再砍 2 下清除树桩，两次都能获得木材。花 18 金币强化后，分别只需 2 下和 1 下。\n\n"
-        "空手点成熟作物即可收获。到收购摊按 F，选好数量后点「卖出」，也可出售全部农产品。在储物箱一格内按 F 存取物品。种子和肥料可以在商店购买。\n\n"
+        "空手点成熟作物即可收获。到收购摊按 F，选好数量后点「卖出」。木材每份 1 金币，单独出售。「出售全部农产品」只卖作物。在储物箱一格内按 F 存取物品。种子和肥料可以在商店购买。\n\n"
         "在家中床边按 F 并确认，可以休息到下一个 06:00。凌晨 02:00 仍未休息会昏倒，在自家床边醒来。午夜结算农田，凌晨休息不会重复成长。\n\n"
         "WASD 移动　·　滚轮或点击工具格选物　·　左键使用\n"
         "地块操作仅限脚下及周围八格，请先走近。操作结果会短暂显示提示。\n"
@@ -186,12 +179,26 @@ FarmMenus::FarmMenus(const QPixmap &farm, QWidget *parent)
     connect(m_back, &QPushButton::clicked, this, &FarmMenus::leaveGuide);
 }
 
-void FarmMenus::showHome(bool canContinue, const QString &notice) {
-    m_enter->setText(canContinue ? QStringLiteral("继续农场") : QStringLiteral("开始种田"));
-    m_homeNotice->setText(notice);
-    m_homeNotice->setVisible(!notice.isEmpty());
+void FarmMenus::setSaveInfo(const QString &summary, const QString &notice) {
+    const bool available = !summary.isEmpty();
+    m_home->setNotice(notice);
+    m_homeSaveSummary->setText(summary);
+    m_homeSaveSummary->setVisible(available);
+    m_loadNotice->setText(notice.isEmpty() && !available
+        ? QStringLiteral("暂无存档。返回首页，选择「继续游戏」即可开始种田。") : notice);
+    m_loadNotice->setVisible(!m_loadNotice->text().isEmpty());
+    m_confirmLoad->setEnabled(available);
+    if (!available && currentWidget() == m_load) m_loadBack->setFocus();
+}
+
+void FarmMenus::showHome() {
     setCurrentWidget(m_home);
-    m_enter->setFocus();
+    m_home->continueButton()->setFocus();
+}
+
+void FarmMenus::leaveLoad() {
+    setCurrentWidget(m_home);
+    m_home->loadButton()->setFocus();
 }
 
 void FarmMenus::showPause(const QString &notice) {
@@ -209,14 +216,16 @@ void FarmMenus::showGuide() {
 
 void FarmMenus::leaveGuide() {
     setCurrentWidget(m_guideOrigin);
-    (m_guideOrigin == m_home ? m_homeGuide : m_pauseGuide)->setFocus();
+    (m_guideOrigin == m_home ? m_home->guideButton() : m_pauseGuide)->setFocus();
 }
 
 void FarmMenus::keyPressEvent(QKeyEvent *event) {
     if (event->key() == Qt::Key_Escape) {
         if (!event->isAutoRepeat()) {
             if (currentWidget() == m_guide) leaveGuide();
+            else if (currentWidget() == m_load) leaveLoad();
             else if (currentWidget() == m_pause) emit resumeRequested();
+            else if (currentWidget() == m_home) emit exitRequested();
         }
         event->accept();
         return;

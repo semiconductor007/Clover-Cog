@@ -124,6 +124,27 @@ bool MapLoader::load(const QString &tmjPath, MapData *result, QString *errorMess
     const int expectedSize = loaded.mapWidth * loaded.mapHeight;
     for (const QJsonValue &layerValue : map.value("layers").toArray()) {
         const QJsonObject layer = layerValue.toObject();
+        if (layer.value("type").toString() == QStringLiteral("objectgroup") &&
+            layer.value("name").toString() == QStringLiteral("field_plots")) {
+            for (const auto &value : layer.value("objects").toArray()) {
+                const auto object = value.toObject();
+                const int x = object.value("x").toInt(-1), y = object.value("y").toInt(-1);
+                const int w = object.value("width").toInt(-1), h = object.value("height").toInt(-1);
+                const QRect plot(x / loaded.tileWidth, y / loaded.tileHeight,
+                                 w / loaded.tileWidth, h / loaded.tileHeight);
+                const QRect mapBounds(0, 0, loaded.mapWidth, loaded.mapHeight);
+                if (x < 0 || y < 0 || w <= 0 || h <= 0 ||
+                    x % loaded.tileWidth || w % loaded.tileWidth ||
+                    y % loaded.tileHeight || h % loaded.tileHeight ||
+                    object.value("rotation").toDouble() != 0 || !mapBounds.contains(plot)) {
+                    if (errorMessage) *errorMessage = QStringLiteral("Field plot must be a grid-aligned rectangle inside the map: %1")
+                        .arg(object.value("name").toString());
+                    return false;
+                }
+                loaded.fieldPlots += plot;
+            }
+            continue;
+        }
         if (layer.value("type").toString() != QStringLiteral("tilelayer")) {
             continue;
         }

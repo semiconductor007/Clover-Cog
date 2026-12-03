@@ -1,3 +1,4 @@
+#include "core/gameconstants.h"
 #include "map/seasonappearance.h"
 #include "farm/worldstate.h"
 
@@ -83,9 +84,13 @@ void SeasonAppearanceTests::decorationsFollowCameraAndYieldToCultivation() {
     const auto snow = drawTile(Season::Winter);
     QVERIFY(snow != empty);
     QVERIFY(snow != flowers);
-    QVERIFY(world.cultivate(tile));
+    // An older farm could have a crop at this seasonal decoration.
+    QVERIFY(!world.cultivate(tile));
+    auto oldSave = world.snapshot();
+    oldSave.cultivatedLayer[tile.y()][tile.x()] = GameConstants::CultivatedTileGid;
+    oldSave.crops.append({tile, CropType::Wheat, 0, 0, false, false});
+    QVERIFY(world.restore(oldSave));
     QCOMPARE(drawTile(Season::Winter), empty);
-    QVERIFY(world.plantSeed(tile, CropType::Wheat, 0));
     QVERIFY(world.fertilize(tile).success);
     QVERIFY(world.waterTile(tile));
     QCOMPARE(drawTile(Season::Spring), empty);

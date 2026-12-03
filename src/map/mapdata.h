@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QPixmap>
 #include <QRect>
+#include <QRegion>
 #include <QString>
 #include <QVector>
 
@@ -43,6 +44,7 @@ struct MapData {
     int mapHeight = 0;
     QVector<Tileset> tilesets;
     QVector<QRect> waterWells;
+    QRegion fieldPlots;  // Tiled field rectangles in tile coordinates.
     QVector<MapRenderLayer> renderLayers;
     QVector<QVector<int>> collisionLayer;
     QVector<QVector<int>> pathLayer;

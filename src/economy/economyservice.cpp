@@ -285,6 +285,17 @@ SaleResult EconomyService::sellCrop(CropType crop, int quantity, const QPoint &p
     return {true, quantity, static_cast<int>(revenue)};
 }
 
+SaleResult EconomyService::sellWood(int quantity, const QPoint &playerTile, const QRect &marketArea) {
+    const qint64 revenue = qint64(quantity) * WoodSellPrice;
+    if (quantity <= 0 || quantity > m_woodCount || !canSell(playerTile, marketArea, revenue))
+        return {};
+
+    m_woodCount -= quantity;
+    m_coins += static_cast<int>(revenue);
+    changed();
+    return {true, quantity, static_cast<int>(revenue)};
+}
+
 SaleResult EconomyService::sellAll(const QPoint &playerTile,
                                    const QRect &marketArea) {
     const int itemsSold = m_inventory.usedCapacity();

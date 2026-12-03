@@ -50,6 +50,7 @@ C 的 PlayerController 新增 `setTilePositionGetter()` / `canReachTile()`：从
 
 ## WorldState / MapWidget
 
+- `WorldState::cropAt(tile)` 只读查询该格的作物类型、整天进度、反季半日余量和当天浇水状态。空格返回 `CropType::None`。`MapWidget` 用同一份数据刷新悬停提示。
 - `cultivateTile()`、`plantSeed()`、`waterTile()` 执行土地操作。
 - `MapWidget::waterTile()` 通过 `EconomyService::waterWithAction()` 浇水，地块首次成功浇湿才扣一份水。井边按 F 调用 `refillWater()`。商店通过 `upgradeCan()` 和 `upgradeAxe()` 各扣款一次。
 - `advanceDay(completedDay)` 根据刚结束那天的季节与浇水状态推进农田。适季一次浇水日计一个生长日，非适季两次计一个。作物快照的 `offSeasonHalfGrowth` 保留不足一天的进度，旧档缺省为假。
@@ -73,6 +74,7 @@ C 的 PlayerController 新增 `setTilePositionGetter()` / `canReachTile()`：从
 
 ## Inventory / EconomyService
 
+- `EconomyService::sellWood(quantity, playerTile, marketArea)` 按 `WoodSellPrice` 结算随身木材。返回值沿用 `SaleResult`，份数、站点和余额校验成功才扣货加钱。`sellAll()` 的范围仍为农产品。
 - `Inventory` 负责容量、增加、扣除和恢复。
 - `EconomyService::collectHarvest()` 先检查容量，再一次性入包。
 - `EconomyService::sellCrop(crop, quantity, playerTile, marketArea)` 按品种和数量卖出随身农产品，数量必须在 1 到背包实有份数之间；`sellAll()` 卖出全部随身农产品。两者均校验站点、库存与金币余额上限，成功后才扣货加钱，不动箱内物品。

@@ -22,6 +22,8 @@ private slots:
     void invalidAndOverflowingPurchasesPreserveAssets();
     void saleOverflowPreservesWholeBag();
     void selectedQuantityRequiresStockAtMarket();
+    void woodSaleUsesCarriedStacks();
+    void rejectedWoodSalePreservesAssets();
     void harvestTransferRespectsFreeSpace();
     void suppliesInStorageStaySeparate();
     void invalidTransfersPreserveBalances();
@@ -146,6 +148,7 @@ void EconomyTests::onlySuccessfulFertilizationConsumesStock() {
     MapData map;
     map.mapWidth = 2;
     map.mapHeight = 1;
+    map.fieldPlots = QRect(0, 0, map.mapWidth, map.mapHeight);
     map.cultivatedLayer = {{135, 135}};
     WorldState world;
     world.initialize(map);
@@ -335,6 +338,68 @@ void EconomyTests::selectedQuantityRequiresStockAtMarket() {
     QCOMPARE(economy.inventory().count(CropType::Potato), 0);
     QVERIFY(!economy.sellCrop(CropType::Potato, 1, atMarket, market).success);
     QCOMPARE(economy.coins(), 15);
+}
+
+void EconomyTests::woodSaleUsesCarriedStacks() {
+    EconomyService economy;
+    auto state = economy.state();
+    state.woodCount = 5;
+    state.bagSlots[6] = {StackItem::Wood, 2};
+    state.bagSlots[11] = {StackItem::Wood, 3};
+    state.storage.woodCount = 7;
+    state.chestSlots[1] = {StackItem::Wood, 7};
+    QVERIFY(economy.restore(state));
+    QVERIFY(economy.collectHarvest(CropType::Wheat, 1));
+    const auto bag = economy.bagSlots();
+    const auto chest = economy.chestSlots();
+    const auto sale = economy.sellWood(4, atMarket, market);
+    QVERIFY(sale.success);
+    QCOMPARE(sale.itemsSold, 4);
+    QCOMPARE(sale.coinsEarned, 4 * EconomyService::WoodSellPrice);
+    QCOMPARE(economy.coins(), sale.coinsEarned);
+    QCOMPARE(economy.woodCount(), 1);
+    QCOMPARE(economy.inventory().count(CropType::Wheat), 1);
+    QCOMPARE(economy.storage().woodCount, 7);
+    QCOMPARE(economy.chestSlots(), chest);
+    for (int i = 0; i < bag.size(); ++i)
+        if (bag[i].item != StackItem::Wood) QCOMPARE(economy.bagSlots()[i], bag[i]);
+    QVERIFY(EconomyService::layoutMatches(economy.state()));
+
+    QCOMPARE(economy.sellAll(atMarket, market).itemsSold, 1);
+    QCOMPARE(economy.woodCount(), 1);
+    QVERIFY(!economy.sellAll(atMarket, market).success);
+    const int beforeLast = economy.coins();
+    QCOMPARE(economy.sellWood(1, atMarket, market).itemsSold, 1);
+    QCOMPARE(economy.coins(), beforeLast + EconomyService::WoodSellPrice);
+    QCOMPARE(economy.woodCount(), 0);
+    QCOMPARE(economy.chestSlots(), chest);
+    QVERIFY(EconomyService::layoutMatches(economy.state()));
+    QVERIFY(!economy.sellWood(1, atMarket, market).success);
+}
+
+void EconomyTests::rejectedWoodSalePreservesAssets() {
+    EconomyService economy;
+    auto state = economy.state();
+    state.coins = maxCount - EconomyService::WoodSellPrice;
+    state.woodCount = 5;
+    QVERIFY(economy.restore(state));
+    const auto slotsBefore = economy.bagSlots();
+    const auto revision = economy.revision();
+    QVERIFY(!economy.sellWood(1, QPoint(), market).success);
+    for (int quantity : {-1, 0, 6, 2})
+        QVERIFY(!economy.sellWood(quantity, atMarket, market).success);
+    bool nestedSale = false;
+    QVERIFY(!economy.waterWithAction([&] {
+        nestedSale = economy.sellWood(1, atMarket, market).success;
+        return false;
+    }));
+    QVERIFY(!nestedSale);
+    QCOMPARE(economy.bagSlots(), slotsBefore);
+    QCOMPARE(economy.woodCount(), 5);
+    QCOMPARE(economy.coins(), state.coins);
+    QCOMPARE(economy.revision(), revision);
+    QVERIFY(economy.sellWood(1, atMarket, market).success);
+    QCOMPARE(economy.coins(), maxCount);
 }
 
 void EconomyTests::harvestTransferRespectsFreeSpace() {
